@@ -9,6 +9,11 @@ import vtkSegmentationCorePython as vtkSegmentationCore
 logger = logging.getLogger(__name__)
 
 #------------------------------------------------------------------------------
+class BodySegmentCreationCanceled(Exception):
+  """Raised when the user declines creating the missing body segment."""
+  pass
+
+#------------------------------------------------------------------------------
 def prepareCt(beamNode):
   from pyRadPlan.ct import create_ct
 
@@ -30,7 +35,7 @@ def prepareCst(beamNode, ct, needBody=False):
   segmentationNode = planNode.GetSegmentationNode()
   segmentation = segmentationNode.GetSegmentation()
 
-  if planNode.GetTargetSegmentIDs() == "":
+  if not planNode.GetTargetSegmentIDs():
     raise ValueError("No target segments selected in plan node. Please select target segments and try again.")
   if planNode.GetBodySegmentID() in planNode.GetTargetSegmentIDs():
     raise ValueError("Body segment is also a target segment. Please select a different target segment or body segment and try again.")
@@ -56,7 +61,11 @@ def prepareCst(beamNode, ct, needBody=False):
 
   if needBody:
     createAndLoadBodySegment(planNode, cst)
-    
+  elif not planNode.GetBodySegmentID():
+    # Without body, the beam geometry may not match the dose influence matrix
+    raise ValueError("No body segment selected. Select the body segment used for the dose influence matrix "
+      "calculation, or recalculate it.")
+
   return validate_cst(cst)
 
 #------------------------------------------------------------------------------
@@ -148,31 +157,25 @@ def getSegmentArrays(segmentationNode, referenceVolumeNode):
     Dictionary mapping segment IDs to their arrays and names
   """
   segmentation = segmentationNode.GetSegmentation()
-  
+  if segmentation.GetNumberOfSegments() == 0:
+    raise ValueError(f"Segmentation '{segmentationNode.GetName()}' contains no segments")
+
   PLANAR_CONTOUR = vtkSegmentationCore.vtkSegmentationConverter.GetSegmentationPlanarContourRepresentationName()
   RIBBON_MODEL   = "Ribbon model"
   LABELMAP       = vtkSegmentationCore.vtkSegmentationConverter.GetSegmentationBinaryLabelmapRepresentationName()
 
-  firstSegment = segmentation.GetSegment(segmentation.GetSegmentIDs()[0])
-  if firstSegment.GetRepresentation(LABELMAP) is None:
-    logger.info(f"\nBinary labelmap not found for segmentation {segmentationNode.GetName()}, converting...")
+  if not segmentation.ContainsRepresentation(LABELMAP):
+    logger.info(f"Converting segmentation '{segmentationNode.GetName()}' to binary labelmap")
 
-    converter = vtkSegmentationCore.vtkSegmentationConverter()
-    sourceRep = segmentation.GetSourceRepresentationName()
+    # Convert planar contours via ribbon model, the default path via closed surface is much slower
+    if segmentation.GetSourceRepresentationName() == PLANAR_CONTOUR:
+      if not segmentation.CreateRepresentation(RIBBON_MODEL):
+        raise RuntimeError(f"Failed to convert segmentation '{segmentationNode.GetName()}' to ribbon model. "
+          "Convert it to binary labelmap in the Segmentations module.")
 
-    if sourceRep == PLANAR_CONTOUR:
-      paths = vtkSegmentationCore.vtkSegmentationConversionPaths()
-      converter.GetPossibleConversions(PLANAR_CONTOUR, RIBBON_MODEL, paths)
-      cheapestPath = vtkSegmentationCore.vtkSegmentationConverter.GetCheapestPath(paths)
-      success = segmentation.CreateRepresentation(RIBBON_MODEL, cheapestPath)
-      logger.info(f"Planar contour source detected. Conversion to Ribbon model {'succeeded' if success else 'FAILED'}")
-      sourceRep = RIBBON_MODEL  # query next path from here; source representation is NOT changed
-
-    paths = vtkSegmentationCore.vtkSegmentationConversionPaths()
-    converter.GetPossibleConversions(sourceRep, LABELMAP, paths)
-    cheapestPath = vtkSegmentationCore.vtkSegmentationConverter.GetCheapestPath(paths)
-    success = segmentation.CreateRepresentation(LABELMAP, cheapestPath)
-    logger.info(f"Conversion from {sourceRep} to binary labelmap {'succeeded' if success else 'FAILED'}")
+    # Uses the cheapest path from any existing representation
+    if not segmentation.CreateRepresentation(LABELMAP):
+      raise RuntimeError(f"Failed to convert segmentation '{segmentationNode.GetName()}' to binary labelmap")
 
   segmentArrays = {}
   for id in segmentation.GetSegmentIDs():
@@ -186,60 +189,101 @@ def getSegmentArrays(segmentationNode, referenceVolumeNode):
 
 
 #------------------------------------------------------------------------------
+def addSegmentFromSitkMask(segmentationNode, mask, segmentName):
+  """
+  Add a binary SimpleITK mask as new segment, converted to the source representation of the segmentation.
+
+  Returns:
+    ID of the new segment
+  """
+  labelmapVolumeNode = sitkUtils.PushVolumeToSlicer(
+    sitk.Cast(mask, sitk.sitkUInt8), name="__tempMask__", className="vtkMRMLLabelMapVolumeNode")
+  tempSegmentationNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "__tempSegmentation__")
+  try:
+    # Import into an empty segmentation, as import needs a labelmap source representation
+    if not slicer.modules.segmentations.logic().ImportLabelmapToSegmentationNode(labelmapVolumeNode, tempSegmentationNode):
+      raise RuntimeError(f"Failed to import segment '{segmentName}'")
+    tempSegmentation = tempSegmentationNode.GetSegmentation()
+    tempSegmentID = tempSegmentation.GetNthSegmentID(0)
+    tempSegmentation.GetSegment(tempSegmentID).SetName(segmentName)
+
+    # Copying converts the segment to the source representation of the target segmentation
+    segmentation = segmentationNode.GetSegmentation()
+    segmentIDsBefore = set(segmentation.GetSegmentIDs())
+    if not segmentation.CopySegmentFromSegmentation(tempSegmentation, tempSegmentID):
+      raise RuntimeError(f"Failed to add segment '{segmentName}' to segmentation '{segmentationNode.GetName()}'")
+    newSegmentID = (set(segmentation.GetSegmentIDs()) - segmentIDsBefore).pop()
+  finally:
+    slicer.mrmlScene.RemoveNode(labelmapVolumeNode)
+    slicer.mrmlScene.RemoveNode(tempSegmentationNode)
+  return newSegmentID
+
+#------------------------------------------------------------------------------
 def createAndLoadBodySegment(planNode, cst):
   """
-  If body segment is not selected, create body segment from cst and load into segmentation node in Slicer.
-  
+  If no body segment is selected, ask the user and create it with pyRadPlan's cst.create_body_seg,
+  which thresholds the CT at -200 HU, keeps the largest connected region and fills internal air
+  (e.g. lungs). The body is added to the cst and the plan segmentation and selected in the plan node.
+
   Args:
     planNode: Slicer plan node to access body segment ID and segmentation node
-    cst: StructureSet object containing VOIs, used to create new body segment
+    cst: StructureSet object containing VOIs, the body VOI is added to it
+
+  Raises:
+    BodySegmentCreationCanceled: if the user declines, since without a body segment pyRadPlan
+      uses the union of all segments as patient outline (no dose outside, wrong ion ranges)
   """
-  referenceVolumeNode = planNode.GetReferenceVolumeNode()
   segmentationNode = planNode.GetSegmentationNode()
   segmentation = segmentationNode.GetSegmentation()
 
-  # Check if body segment selected and create from cst if not
   bodySegmentID = planNode.GetBodySegmentID()
-  if bodySegmentID == "" or bodySegmentID is None:
-    # ensure no segment is named "BODY" to avoid confusion
-    segmentNames = [segmentation.GetSegment(id).GetName() for id in segmentation.GetSegmentIDs()]
-    bodySegmentName = 'BODY'
-    i = 1
-    while bodySegmentName in segmentNames:
-      bodySegmentName += str(i)
-      i += 1
+  if bodySegmentID:
+    logger.info(f"Using body segment '{segmentation.GetSegment(bodySegmentID).GetName()}'")
+    return
 
-    # Create body segment from cst (ask user to confirm)
-    msg = ("No body segment selected in plan node.\n\n"
-      "Create a body segment named '{}' from the current structure set?").format(bodySegmentName)
-    if not slicer.util.confirmOkCancelDisplay(msg):
-      logger.info("Body segment creation canceled by user.")
-      return cst
-    
-    cst.create_body_seg(voi_type="EXTERNAL", name=bodySegmentName)
+  # Use a name that is not taken yet
+  segmentNames = [segmentation.GetSegment(id).GetName() for id in segmentation.GetSegmentIDs()]
+  bodySegmentName = 'BODY'
+  i = 1
+  while bodySegmentName in segmentNames:
+    bodySegmentName = f'BODY{i}'
+    i += 1
 
-    # Find body mask in cst to add to segmentation
-    for voi in cst.vois:
-      if voi.name == bodySegmentName:
-        bodyMask = voi.mask
-        break
-    
-    # Add new segment directly as binary labelmap
-    logger.info("Adding body segment to segmentation in Slicer.")
-    LABELMAP = vtkSegmentationCore.vtkSegmentationConverter.GetSegmentationBinaryLabelmapRepresentationName()
-    tempVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "__tempBody__")
-    sitkUtils.PushVolumeToSlicer(bodyMask, tempVolumeNode)
-    orientedImageData = slicer.vtkSlicerSegmentationsModuleLogic.CreateOrientedImageDataFromVolumeNode(tempVolumeNode)
-    slicer.mrmlScene.RemoveNode(tempVolumeNode)
-    newSegmentID = segmentation.AddEmptySegment("", bodySegmentName)
-    newSegment = segmentation.GetSegment(newSegmentID)
-    newSegment.AddRepresentation(LABELMAP, orientedImageData)
-    segmentationNode.Modified()
+  # The body is created as labelmap. If it cannot be converted to the source representation
+  # (e.g. planar contours from DICOM RTSTRUCT), the segmentation has to switch to labelmap.
+  LABELMAP = vtkSegmentationCore.vtkSegmentationConverter.GetSegmentationBinaryLabelmapRepresentationName()
+  sourceRepresentation = segmentation.GetSourceRepresentationName()
+  switchToLabelmap = False
+  if sourceRepresentation != LABELMAP:
+    paths = vtkSegmentationCore.vtkSegmentationConversionPaths()
+    vtkSegmentationCore.vtkSegmentationConverter().GetPossibleConversions(LABELMAP, sourceRepresentation, paths)
+    switchToLabelmap = paths.GetNumberOfPaths() == 0
 
-    # Set body segment ID in plan node
-    planNode.SetBodySegmentID(newSegmentID)
+  msg = ("No body segment is selected in the plan.\n\n"
+    f"Create a body segment named '{bodySegmentName}' from the CT?")
+  if switchToLabelmap:
+    msg += (f"\n\nThe segmentation is stored as {sourceRepresentation.lower()}. To add the body segment, it is "
+      f"converted to binary labelmap and the {sourceRepresentation.lower()} representation is removed, as when "
+      "editing it in Segment Editor.")
+  if not slicer.util.confirmOkCancelDisplay(msg):
+    raise BodySegmentCreationCanceled(
+      "No body segment selected. Select a body segment in the plan or allow creating one automatically.")
+
+  logger.info(f"Creating body segment '{bodySegmentName}' from the CT")
+  cst.create_body_seg(voi_type="EXTERNAL", name=bodySegmentName)
+  bodyMask = next(voi.mask for voi in cst.vois if voi.name == bodySegmentName)
+
+  if switchToLabelmap:
+    logger.info(f"Converting segmentation '{segmentationNode.GetName()}' from {sourceRepresentation.lower()} to binary labelmap")
+    if not segmentationNode.CreateBinaryLabelmapRepresentation():
+      raise RuntimeError(f"Failed to convert segmentation '{segmentationNode.GetName()}' to binary labelmap")
+    segmentation.SetSourceRepresentationName(LABELMAP)
+
+  newSegmentID = addSegmentFromSitkMask(segmentationNode, bodyMask, bodySegmentName)
+  planNode.SetBodySegmentID(newSegmentID)
+  if segmentationNode.GetDisplayNode():
     segmentationNode.GetDisplayNode().SetSegmentOpacity3D(newSegmentID, 0.2)
-    logger.info(f"Body segment '{bodySegmentName}' (ID: {newSegmentID}) added successfully as binary labelmap.\n")
+  logger.info(f"Body segment '{bodySegmentName}' added to segmentation '{segmentationNode.GetName()}'")
 
 
 #------------------------------------------------------------------------------

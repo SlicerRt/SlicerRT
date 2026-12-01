@@ -5,7 +5,7 @@ import logging
 import time
 from scipy.sparse import coo_matrix
 from DoseEngines import *
-from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, PyRadPlanProgressLogger
+from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, PyRadPlanProgressLogger, BodySegmentCreationCanceled
 
 from slicer.i18n import translate
 
@@ -63,6 +63,9 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
         logger.info(f"Starting pyRadPlan {description} for beam '{beamNode.GetName()}'")
         with observe_reports(PyRadPlanProgressLogger(self.log, flush=logHandler.flush)):
           return calculation(beamNode)
+      except BodySegmentCreationCanceled as e:
+        logger.warning(f"pyRadPlan {description} stopped: {e}")
+        return f"pyRadPlan {description} stopped: {e}"
       except Exception as e:
         # Traceback goes to the dose calculation log and the error log
         logger.exception(f"pyRadPlan {description} failed")
@@ -95,7 +98,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
 
     # Prepare the cst (segmentations)
     tStart = time.time()
-    cst = prepareCst(beamNode, ct)
+    cst = prepareCst(beamNode, ct, needBody=True)
     tEnd = time.time()
     logger.info(f"Time to prepare CST: {tEnd - tStart}")
 
