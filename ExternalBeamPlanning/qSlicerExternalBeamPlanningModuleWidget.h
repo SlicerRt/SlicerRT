@@ -87,6 +87,9 @@ protected slots:
   /// Enable dose calculation and optimization only if the plan has beams
   void updateCalculationButtonsState();
 
+  /// Warn if the structure set does not seem to belong to the reference volume
+  void updateSegmentationWarning();
+
   void rxDoseChanged(double);
   void doseEngineChanged(const QString &);
 
