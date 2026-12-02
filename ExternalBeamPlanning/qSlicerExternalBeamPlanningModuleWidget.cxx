@@ -73,6 +73,9 @@
 #include <vtkSmartPointer.h>
 #include <vtkCollection.h>
 
+// CTK includes
+#include <ctkMessageBox.h>
+
 // Qt includes
 #include <QDebug>
 #include <QElapsedTimer>
@@ -80,6 +83,7 @@
 #include <QItemSelection>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QDir>
 
 // PythonQt includes
@@ -96,10 +100,16 @@ public:
   qSlicerExternalBeamPlanningModuleWidgetPrivate(qSlicerExternalBeamPlanningModuleWidget& object);
   ~qSlicerExternalBeamPlanningModuleWidgetPrivate();
   vtkSlicerExternalBeamPlanningModuleLogic* logic() const;
+  /// Disable the pyRadPlan dose engine and optimizer items if pyRadPlan is not installed
+  void updatePyRadPlanComboBoxItems();
 public:
   /// Using this flag prevents overriding the parameter set node contents when the
   ///   QMRMLCombobox selects the first instance of the specified node type when initializing
   bool ModuleWindowInitialized;
+  /// Flag to check the pyRadPlan installation only once per session
+  bool PyRadPlanInstallationChecked;
+  /// False if pyRadPlan is not installed, then its dose engine and optimizer are disabled
+  bool PyRadPlanAvailable;
   /// Dose engine logic for dose calculation related functions
   qSlicerDoseEngineLogic* DoseEngineLogic;
   /// Optimization engine logic for optimization related functions
@@ -113,6 +123,8 @@ public:
 qSlicerExternalBeamPlanningModuleWidgetPrivate::qSlicerExternalBeamPlanningModuleWidgetPrivate(qSlicerExternalBeamPlanningModuleWidget& object)
   : q_ptr(&object)
   , ModuleWindowInitialized(false)
+  , PyRadPlanInstallationChecked(false)
+  , PyRadPlanAvailable(true)
   , DoseEngineLogic(nullptr)
   , PlanOptimizerLogic(nullptr)
 {
@@ -140,6 +152,30 @@ vtkSlicerExternalBeamPlanningModuleLogic* qSlicerExternalBeamPlanningModuleWidge
 {
   Q_Q(const qSlicerExternalBeamPlanningModuleWidget);
   return vtkSlicerExternalBeamPlanningModuleLogic::SafeDownCast(q->logic());
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePyRadPlanComboBoxItems()
+{
+  Q_Q(qSlicerExternalBeamPlanningModuleWidget);
+
+  // The pyRadPlan dose engine and optimizer have the same name
+  const QString pyRadPlanName("pyRadPlan");
+  QString toolTip = this->PyRadPlanAvailable ? QString()
+    : q->tr("pyRadPlan is not installed. To use it, install it in the Python console with "
+      "slicer.util.pip_install('pyRadPlan==0.9.0') and restart Slicer.");
+  for (QComboBox* comboBox : { this->comboBox_DoseEngine, this->comboBox_PlanOptimizer })
+  {
+    QStandardItemModel* model = qobject_cast<QStandardItemModel*>(comboBox->model());
+    int index = comboBox->findText(pyRadPlanName);
+    if (!model || index < 0)
+    {
+      continue;
+    }
+    QStandardItem* item = model->item(index);
+    item->setEnabled(this->PyRadPlanAvailable);
+    item->setToolTip(toolTip);
+  }
 }
 
 //-----------------------------------------------------------------------------
@@ -301,19 +337,59 @@ void qSlicerExternalBeamPlanningModuleWidget::onEnter()
   // This is not used?
   d->ModuleWindowInitialized = true;
 
-  // Run Python script to check and install pyRadPlan if needed
+  // Check pyRadPlan installation and offer to install it, only once per session
+  if (d->PyRadPlanInstallationChecked)
+  {
+    return;
+  }
+  d->PyRadPlanInstallationChecked = true;
+
   PythonQt::init();
   PythonQtObjectPtr context = PythonQt::self()->getMainModule();
   context.evalScript(QString(
+    "_ebpPyRadPlanAvailable = False\n"
     "try:\n"
     " import pyRadPlan\n"
     " assert pyRadPlan.__version__ == '0.9.0'\n"
+    " _ebpPyRadPlanAvailable = True\n"
     "except (ImportError, AttributeError, AssertionError):\n"
-    " if slicer.util.confirmOkCancelDisplay("
-    "   'This module requires pyRadPlan (version 0.9.0).\\nClick OK to install it now. Slicer will automatically restart.'\n"
-    " ):\n"
-    "   slicer.util.pip_install('pyRadPlan==0.9.0')\n"
-    "   slicer.app.restart()\n"));
+    " pass\n"));
+  d->PyRadPlanAvailable = context.getVariable("_ebpPyRadPlanAvailable").toBool();
+  context.removeVariable("_ebpPyRadPlanAvailable");
+  d->updatePyRadPlanComboBoxItems();
+
+  // No dialog in testing mode, as it would block the tests
+  if (d->PyRadPlanAvailable || qSlicerCoreApplication::testAttribute(qSlicerCoreApplication::AA_EnableTesting))
+  {
+    return;
+  }
+
+  // If the user cancels with "Don't show this message again" checked, the choice is stored in the
+  // application settings and the dialog is not shown again. Choosing OK is never stored.
+  ctkMessageBox installMessageBox(this);
+  installMessageBox.setWindowTitle(tr("Install pyRadPlan"));
+  installMessageBox.setIcon(QMessageBox::Question);
+  installMessageBox.setText(tr("The pyRadPlan dose engine and optimizer require pyRadPlan (version 0.9.0).\n"
+    "Click OK to install it now. Slicer will automatically restart.\n\n"
+    "If you cancel, the pyRadPlan dose engine and optimizer are disabled."));
+  installMessageBox.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+  installMessageBox.setDontShowAgainSettingsKey("ExternalBeamPlanning/DontAskToInstallPyRadPlan");
+  installMessageBox.setDontShowAgainButtonRoles({ QMessageBox::RejectRole });
+  if (installMessageBox.checkBox())
+  {
+    installMessageBox.checkBox()->setText(tr("Don't show this message again"));
+  }
+  if (installMessageBox.exec() == QMessageBox::Ok)
+  {
+    context.evalScript(QString(
+      "slicer.util.pip_install('pyRadPlan==0.9.0')\n"
+      "slicer.app.restart()\n"));
+  }
+  else
+  {
+    qWarning() << "pyRadPlan 0.9.0 is not installed, so the pyRadPlan dose engine and optimizer are disabled. "
+      "To use them, install it in the Python console with slicer.util.pip_install('pyRadPlan==0.9.0') and restart Slicer.";
+  }
 }
 
 //-----------------------------------------------------------------------------
@@ -1273,6 +1349,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
   // Update beam parameter tab visibility
   d->DoseEngineLogic->applyDoseEngineInPlan(planNode);
 
+  d->updatePyRadPlanComboBoxItems();
   d->comboBox_DoseEngine->blockSignals(false);
 }
 
@@ -1335,6 +1412,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
   // not been applied, then it needs to be done now)
   this->PlanOptimizerChanged(d->comboBox_PlanOptimizer->currentText());
 
+  d->updatePyRadPlanComboBoxItems();
   d->comboBox_PlanOptimizer->blockSignals(false);
 }
 
