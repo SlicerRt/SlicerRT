@@ -84,6 +84,9 @@ protected slots:
   /// Update isocenter controls from isocenter markups fiducial
   void updateIsocenterPosition();
 
+  /// Enable dose calculation and optimization only if the plan has beams
+  void updateCalculationButtonsState();
+
   void rxDoseChanged(double);
   void doseEngineChanged(const QString &);
 

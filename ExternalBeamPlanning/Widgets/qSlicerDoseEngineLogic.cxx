@@ -224,6 +224,13 @@ QString qSlicerDoseEngineLogic::calculateDose(vtkMRMLRTPlanNode* planNode)
     return errorString;
   }
 
+  if (planNode->GetNumberOfBeams() == 0)
+  {
+    errorMessage = tr("The plan contains no beams");
+    qCritical() << Q_FUNC_INFO << ": " << errorMessage;
+    return errorMessage;
+  }
+
   DoseEngineLogForwarder logForwarder(selectedEngine, this);
 
   // Calculate dose for each beam under the plan
@@ -296,6 +303,13 @@ QString qSlicerDoseEngineLogic::calculateDoseInfluenceMatrix(vtkMRMLRTPlanNode* 
       QString errorString = tr("Unable to access dose engine with name %1").arg(planNode->GetDoseEngineName() ? planNode->GetDoseEngineName() : "nullptr");
       qCritical() << Q_FUNC_INFO << ": " << errorString;
       return errorString;
+  }
+
+  if (planNode->GetNumberOfBeams() == 0)
+  {
+    errorMessage = tr("The plan contains no beams");
+    qCritical() << Q_FUNC_INFO << ": " << errorMessage;
+    return errorMessage;
   }
 
   DoseEngineLogForwarder logForwarder(selectedEngine, this);

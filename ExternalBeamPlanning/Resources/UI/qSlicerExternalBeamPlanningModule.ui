@@ -690,9 +690,6 @@
      <property name="enabled">
       <bool>false</bool>
      </property>
-     <property name="toolTip">
-      <string>Optimization requires 'Inverse Treatment Planning' to be enabled in the plan parameters</string>
-     </property>
      <property name="text" stdset="0">
       <string>Optimization</string>
      </property>
