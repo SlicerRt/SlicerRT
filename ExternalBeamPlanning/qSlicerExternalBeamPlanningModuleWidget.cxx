@@ -67,6 +67,7 @@
 #include <vtkMRMLMarkupsFiducialNode.h>
 #include <vtkMRMLLayoutNode.h>
 #include <vtkMRMLSliceNode.h>
+#include <vtkMRMLSubjectHierarchyConstants.h>
 #include <vtkMRMLSubjectHierarchyNode.h>
 
 // VTK includes
@@ -399,6 +400,8 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   d->setupUi(this);
   this->Superclass::setup();
 
+  d->label_SegmentationWarning->setVisible(false);
+
   // Check for matlab dose calculation module //TODO: Re-enable when matlab dose adaptor is created
   //vtkSlicerExternalBeamPlanningModuleLogic* externalBeamPlanningModuleLogic =
   //  vtkSlicerExternalBeamPlanningModuleLogic::SafeDownCast(this->logic());
@@ -624,6 +627,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
 
   this->updateCalculationButtonsState();
+  this->updateSegmentationWarning();
 }
 
 //-----------------------------------------------------------------------------
@@ -645,6 +649,70 @@ void qSlicerExternalBeamPlanningModuleWidget::updateCalculationButtonsState()
   d->pushButton_CalculateDose->setToolTip(disabledReason);
   d->pushButton_OptimizePlan->setEnabled(hasBeams && planNode->GetInversePlanFlag());
   d->pushButton_OptimizePlan->setToolTip(disabledReason);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateSegmentationWarning()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  QString warning;
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  vtkMRMLScalarVolumeNode* referenceVolumeNode = planNode ? planNode->GetReferenceVolumeNode() : nullptr;
+  vtkMRMLSegmentationNode* segmentationNode = planNode ? planNode->GetSegmentationNode() : nullptr;
+  if (referenceVolumeNode && segmentationNode)
+  {
+    QString segmentationName = QString::fromUtf8(segmentationNode->GetName());
+    QString volumeName = QString::fromUtf8(referenceVolumeNode->GetName());
+
+    // Segments outside the reference volume give empty structures in the dose calculation
+    double volumeBounds[6] = { 0.0 };
+    double segmentationBounds[6] = { 0.0 };
+    referenceVolumeNode->GetRASBounds(volumeBounds);
+    segmentationNode->GetRASBounds(segmentationBounds);
+    bool segmentationEmpty = segmentationBounds[0] > segmentationBounds[1];
+    bool overlap = true;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+      if (segmentationBounds[2 * axis] > volumeBounds[2 * axis + 1] || segmentationBounds[2 * axis + 1] < volumeBounds[2 * axis])
+      {
+        overlap = false;
+      }
+    }
+
+    // Study of the volume and the segmentation (only available for data in a DICOM study)
+    vtkIdType volumeStudyItemID = 0;
+    vtkIdType segmentationStudyItemID = 0;
+    vtkMRMLSubjectHierarchyNode* shNode = vtkMRMLSubjectHierarchyNode::GetSubjectHierarchyNode(this->mrmlScene());
+    if (shNode)
+    {
+      std::string studyLevel = vtkMRMLSubjectHierarchyConstants::GetDICOMLevelStudy();
+      volumeStudyItemID = shNode->GetItemAncestorAtLevel(shNode->GetItemByDataNode(referenceVolumeNode), studyLevel);
+      segmentationStudyItemID = shNode->GetItemAncestorAtLevel(shNode->GetItemByDataNode(segmentationNode), studyLevel);
+    }
+
+    // Volume the segmentation was created on (not set for all segmentations)
+    vtkMRMLNode* segmentationReferenceNode = segmentationNode->GetNodeReference(
+      vtkMRMLSegmentationNode::GetReferenceImageGeometryReferenceRole().c_str());
+
+    if (!segmentationEmpty && !overlap)
+    {
+      warning = tr("Structure set '%1' lies outside the reference volume '%2'.").arg(segmentationName).arg(volumeName);
+    }
+    else if (volumeStudyItemID && segmentationStudyItemID && volumeStudyItemID != segmentationStudyItemID)
+    {
+      warning = tr("Structure set '%1' belongs to a different study than the reference volume '%2'.")
+        .arg(segmentationName).arg(volumeName);
+    }
+    else if (segmentationReferenceNode && segmentationReferenceNode != referenceVolumeNode)
+    {
+      warning = tr("Structure set '%1' was created on '%2', not on the reference volume '%3'. Make sure it is registered to it.")
+        .arg(segmentationName).arg(QString::fromUtf8(segmentationReferenceNode->GetName())).arg(volumeName);
+    }
+  }
+
+  d->label_SegmentationWarning->setText(warning.isEmpty() ? QString() : tr("Warning: %1").arg(warning));
+  d->label_SegmentationWarning->setVisible(!warning.isEmpty());
 }
 
 //-----------------------------------------------------------------------------
@@ -794,6 +862,8 @@ void qSlicerExternalBeamPlanningModuleWidget::referenceVolumeNodeChanged(vtkMRML
   planNode->DisableModifiedEventOn();
   planNode->SetAndObserveReferenceVolumeNode(vtkMRMLScalarVolumeNode::SafeDownCast(node));
   planNode->DisableModifiedEventOff();
+
+  this->updateSegmentationWarning();
 }
 
 //-----------------------------------------------------------------------------
@@ -817,13 +887,31 @@ void qSlicerExternalBeamPlanningModuleWidget::segmentationNodeChanged(vtkMRMLNod
     return;
   }
 
+  vtkMRMLSegmentationNode* segmentationNode = vtkMRMLSegmentationNode::SafeDownCast(node);
+  bool segmentationChanged = (planNode->GetSegmentationNode() != segmentationNode);
+
   planNode->DisableModifiedEventOn();
-  planNode->SetAndObserveSegmentationNode(vtkMRMLSegmentationNode::SafeDownCast(node));
+  planNode->SetAndObserveSegmentationNode(segmentationNode);
   planNode->DisableModifiedEventOff();
 
   // Set segmentation node to target and body selector
   d->MRMLSegmentSelectorWidget_TargetStructure->setCurrentNode(node);
   d->MRMLSegmentSelectorWidget_BodyStructure->setCurrentNode(node);
+
+  // Segment IDs belong to the previous segmentation, and the body selector would otherwise
+  // select the first segment of the new one, so reset target and body to none
+  if (segmentationChanged)
+  {
+    d->MRMLSegmentSelectorWidget_TargetStructure->setSelectedSegmentIDs(QStringList());
+    d->MRMLSegmentSelectorWidget_BodyStructure->setCurrentSegmentID(QString());
+
+    planNode->DisableModifiedEventOn();
+    planNode->SetTargetSegmentIDs(std::vector<std::string>());
+    planNode->SetBodySegmentID("");
+    planNode->DisableModifiedEventOff();
+  }
+
+  this->updateSegmentationWarning();
 }
 
 //-----------------------------------------------------------------------------
@@ -1042,7 +1130,8 @@ void qSlicerExternalBeamPlanningModuleWidget::targetSegmentsChanged(QStringList 
   planNode->SetTargetSegmentIDs(ids);
   planNode->DisableModifiedEventOff();
 
-  if (planNode->GetIsocenterSpecification() == vtkMRMLRTPlanNode::CenterOfTarget)
+  // Without a target the isocenter keeps its position until a new target is selected
+  if (planNode->GetIsocenterSpecification() == vtkMRMLRTPlanNode::CenterOfTarget && !targetSegmentIDs.isEmpty())
   {
     planNode->SetIsocenterToTargetCenter();
     this->centerViewToIsocenterClicked();
