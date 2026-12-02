@@ -547,7 +547,28 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
   // Set prescription
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
 
-  return;
+  this->updateCalculationButtonsState();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateCalculationButtonsState()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  bool hasBeams = planNode && planNode->GetNumberOfBeams() > 0;
+  QString disabledReason = hasBeams ? QString() : tr("The plan contains no beams. Add a beam first.");
+
+  // The optimization section is disabled without inverse planning, so explain why with a tooltip.
+  // Clear it otherwise, as Qt shows it on all widgets in the section that have no own tooltip.
+  bool inversePlanning = planNode && planNode->GetInversePlanFlag();
+  d->CollapsibleButton_Optimization->setToolTip(inversePlanning ? QString()
+    : tr("Optimization requires 'Inverse Treatment Planning' to be enabled in the plan parameters"));
+
+  d->pushButton_CalculateDose->setEnabled(hasBeams);
+  d->pushButton_CalculateDose->setToolTip(disabledReason);
+  d->pushButton_OptimizePlan->setEnabled(hasBeams && planNode->GetInversePlanFlag());
+  d->pushButton_OptimizePlan->setToolTip(disabledReason);
 }
 
 //-----------------------------------------------------------------------------
@@ -581,6 +602,8 @@ void qSlicerExternalBeamPlanningModuleWidget::setPlanNode(vtkMRMLNode* node)
   // Each time the node is modified, the qt widgets are updated
   qvtkReconnect(planNode, vtkCommand::ModifiedEvent, this, SLOT(updateWidgetFromMRML()));
   qvtkReconnect(planNode, vtkMRMLRTPlanNode::IsocenterModifiedEvent, this, SLOT(updateIsocenterPosition()));
+  qvtkReconnect(planNode, vtkMRMLRTPlanNode::BeamAdded, this, SLOT(updateCalculationButtonsState()));
+  qvtkReconnect(planNode, vtkMRMLRTPlanNode::BeamRemoved, this, SLOT(updateCalculationButtonsState()));
 
   if (planNode)
   {
@@ -1168,8 +1191,8 @@ void qSlicerExternalBeamPlanningModuleWidget::inversePlanningCheckboxStateChange
     return;
   }
 
-  d->pushButton_OptimizePlan->setEnabled(state);
   planNode->SetInversePlanFlag(state);
+  this->updateCalculationButtonsState();
   d->CollapsibleButton_Optimization->setEnabled(state);
 
   // Update dose engines
@@ -1502,12 +1525,6 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     d->MRMLNodeComboBox_DoseVolume->blockSignals(wasBlocked);
   }
 
-  // Start timer
-  QElapsedTimer time;
-  time.start();
-  // Set busy cursor
-  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
-
   // Get selected dose engine
   qSlicerAbstractDoseEngine* selectedEngine =
     qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName());
@@ -1527,6 +1544,12 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     qCritical() << Q_FUNC_INFO << ": " << errorString;
     return;
   }
+
+  // Start timer
+  QElapsedTimer time;
+  time.start();
+  // Set busy cursor
+  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
 
   // Start a fresh log for this run
   d->plainTextEdit_DoseCalculationLog->clear();
@@ -1552,7 +1575,7 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     errorMessage = d->DoseEngineLogic->calculateDose(planNode);
   }
 
-  d->pushButton_CalculateDose->setEnabled(true);
+  this->updateCalculationButtonsState();
 
   if (errorMessage.isEmpty())
   {
@@ -1600,12 +1623,6 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
     return;
   }
 
-  // Start timer
-  QElapsedTimer time;
-  time.start();
-  // Set busy cursor
-  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
-
   // Get selected optimizer engine
   qSlicerAbstractPlanOptimizer* selectedEngine =
     qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName());
@@ -1616,6 +1633,12 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
     qCritical() << Q_FUNC_INFO << ": " << errorString;
     return;
   }
+
+  // Start timer
+  QElapsedTimer time;
+  time.start();
+  // Set busy cursor
+  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
 
   // Optimize
   QString errorMessage;
@@ -1632,7 +1655,7 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
       .arg(QString::fromUtf8(planNode->GetName())).arg(selectedEngine->name()));
     d->pushButton_OptimizePlan->setEnabled(false);
     errorMessage = d->PlanOptimizerLogic->optimizePlan(planNode);
-    d->pushButton_OptimizePlan->setEnabled(true);
+    this->updateCalculationButtonsState();
   }
 
   if (errorMessage.isEmpty())
