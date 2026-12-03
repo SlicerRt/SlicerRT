@@ -73,6 +73,9 @@
 #include <vtkSmartPointer.h>
 #include <vtkCollection.h>
 
+// CTK includes
+#include <ctkMessageBox.h>
+
 // Qt includes
 #include <QDebug>
 #include <QElapsedTimer>
@@ -159,7 +162,8 @@ void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePyRadPlanComboBoxItem
   // The pyRadPlan dose engine and optimizer have the same name
   const QString pyRadPlanName("pyRadPlan");
   QString toolTip = this->PyRadPlanAvailable ? QString()
-    : q->tr("pyRadPlan is not installed. Restart Slicer and accept the installation when entering this module.");
+    : q->tr("pyRadPlan is not installed. To use it, install it in the Python console with "
+      "slicer.util.pip_install('pyRadPlan==0.9.0') and restart Slicer.");
   for (QComboBox* comboBox : { this->comboBox_DoseEngine, this->comboBox_PlanOptimizer })
   {
     QStandardItemModel* model = qobject_cast<QStandardItemModel*>(comboBox->model());
@@ -343,27 +347,49 @@ void qSlicerExternalBeamPlanningModuleWidget::onEnter()
   PythonQt::init();
   PythonQtObjectPtr context = PythonQt::self()->getMainModule();
   context.evalScript(QString(
-    "import logging\n"
     "_ebpPyRadPlanAvailable = False\n"
     "try:\n"
     " import pyRadPlan\n"
     " assert pyRadPlan.__version__ == '0.9.0'\n"
     " _ebpPyRadPlanAvailable = True\n"
     "except (ImportError, AttributeError, AssertionError):\n"
-    " if slicer.util.confirmOkCancelDisplay("
-    "   'The pyRadPlan dose engine and optimizer require pyRadPlan (version 0.9.0).\\n"
-    "Click OK to install it now. Slicer will automatically restart.\\n\\n"
-    "If you cancel, the pyRadPlan dose engine and optimizer are disabled. "
-    "The installation is offered again after restarting Slicer.'\n"
-    " ):\n"
-    "   slicer.util.pip_install('pyRadPlan==0.9.0')\n"
-    "   slicer.app.restart()\n"
-    " else:\n"
-    "   logging.warning('pyRadPlan 0.9.0 is not installed, so the pyRadPlan dose engine and optimizer are disabled. '\n"
-    "     'The installation is offered again after restarting Slicer.')\n"));
+    " pass\n"));
   d->PyRadPlanAvailable = context.getVariable("_ebpPyRadPlanAvailable").toBool();
   context.removeVariable("_ebpPyRadPlanAvailable");
   d->updatePyRadPlanComboBoxItems();
+
+  // No dialog in testing mode, as it would block the tests
+  if (d->PyRadPlanAvailable || qSlicerCoreApplication::testAttribute(qSlicerCoreApplication::AA_EnableTesting))
+  {
+    return;
+  }
+
+  // If the user cancels with "Don't show this message again" checked, the choice is stored in the
+  // application settings and the dialog is not shown again. Choosing OK is never stored.
+  ctkMessageBox installMessageBox(this);
+  installMessageBox.setWindowTitle(tr("Install pyRadPlan"));
+  installMessageBox.setIcon(QMessageBox::Question);
+  installMessageBox.setText(tr("The pyRadPlan dose engine and optimizer require pyRadPlan (version 0.9.0).\n"
+    "Click OK to install it now. Slicer will automatically restart.\n\n"
+    "If you cancel, the pyRadPlan dose engine and optimizer are disabled."));
+  installMessageBox.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+  installMessageBox.setDontShowAgainSettingsKey("ExternalBeamPlanning/DontAskToInstallPyRadPlan");
+  installMessageBox.setDontShowAgainButtonRoles({ QMessageBox::RejectRole });
+  if (installMessageBox.checkBox())
+  {
+    installMessageBox.checkBox()->setText(tr("Don't show this message again"));
+  }
+  if (installMessageBox.exec() == QMessageBox::Ok)
+  {
+    context.evalScript(QString(
+      "slicer.util.pip_install('pyRadPlan==0.9.0')\n"
+      "slicer.app.restart()\n"));
+  }
+  else
+  {
+    qWarning() << "pyRadPlan 0.9.0 is not installed, so the pyRadPlan dose engine and optimizer are disabled. "
+      "To use them, install it in the Python console with slicer.util.pip_install('pyRadPlan==0.9.0') and restart Slicer.";
+  }
 }
 
 //-----------------------------------------------------------------------------
