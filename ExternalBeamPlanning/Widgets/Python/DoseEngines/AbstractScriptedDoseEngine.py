@@ -40,6 +40,13 @@ class AbstractScriptedDoseEngine():
         > with self.forwardLogging():
         >   logging.getLogger(__name__).info("message")
 
+      4. Cancelling
+        Without engine support a cancelled calculation stops before the next beam.
+        To stop within a beam, set scriptedEngine.canCancel = True in the constructor,
+        check self.scriptedEngine.isCancelRequested() during the calculation and return
+        a non-empty message when stopping early. Messages must be logged regularly,
+        as the cancel request of the user is only processed then.
+
       An example for a generic engine is the MockPythonDoseEngine
 
   """

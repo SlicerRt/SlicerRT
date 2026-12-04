@@ -83,6 +83,7 @@
 #include <QFontDatabase>
 #include <QItemSelection>
 #include <QMessageBox>
+#include <QPointer>
 #include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QDir>
@@ -115,6 +116,14 @@ public:
   qSlicerDoseEngineLogic* DoseEngineLogic;
   /// Optimization engine logic for optimization related functions
   qSlicerPlanOptimizerLogic* PlanOptimizerLogic;
+  /// Dose engine of the running dose calculation, null if none is running
+  QPointer<qSlicerAbstractDoseEngine> RunningDoseEngine;
+  /// Optimizer of the running optimization, null if none is running
+  QPointer<qSlicerAbstractPlanOptimizer> RunningPlanOptimizer;
+  /// Widgets disabled while a calculation is running, enabled again when it is finished
+  QList<QPointer<QWidget>> WidgetsDisabledWhileRunning;
+
+  bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer; }
 };
 
 //-----------------------------------------------------------------------------
@@ -563,11 +572,14 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
 
-  // Enable GUI only if a plan node is selected
-  d->CollapsibleButton_PlanParameters->setEnabled(planNode);
-  d->CollapsibleButton_Beams->setEnabled(planNode);
-  d->CollapsibleButton_DoseCalculation->setEnabled(planNode);
-  d->CollapsibleButton_Optimization->setEnabled(planNode && planNode->GetInversePlanFlag());
+  // Enable GUI only if a plan node is selected. While a calculation is running, the GUI stays locked.
+  if (!d->isCalculationRunning())
+  {
+    d->CollapsibleButton_PlanParameters->setEnabled(planNode);
+    d->CollapsibleButton_Beams->setEnabled(planNode);
+    d->CollapsibleButton_DoseCalculation->setEnabled(planNode);
+    d->CollapsibleButton_Optimization->setEnabled(planNode && planNode->GetInversePlanFlag());
+  }
 
   if (!planNode)
   {
@@ -634,6 +646,12 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 void qSlicerExternalBeamPlanningModuleWidget::updateCalculationButtonsState()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  // While a calculation is running, the buttons are used for cancelling
+  if (d->isCalculationRunning())
+  {
+    return;
+  }
 
   vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
   bool hasBeams = planNode && planNode->GetNumberOfBeams() > 0;
@@ -713,6 +731,53 @@ void qSlicerExternalBeamPlanningModuleWidget::updateSegmentationWarning()
 
   d->label_SegmentationWarning->setText(warning.isEmpty() ? QString() : tr("Warning: %1").arg(warning));
   d->label_SegmentationWarning->setVisible(!warning.isEmpty());
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::lockWidgetsWhileRunning(QWidget* runningSection, const QList<QWidget*>& keptWidgets)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  // The calculation processes events to show its progress, so the user could change the plan
+  // during it. Disable everything except the running section's cancel button, status and log.
+  auto disableWidget = [d, &keptWidgets](QWidget* widget)
+  {
+    // Widgets that were disabled before stay untouched, so they are not enabled after the run
+    if (keptWidgets.contains(widget) || !widget->isEnabled())
+    {
+      return;
+    }
+    widget->setEnabled(false);
+    d->WidgetsDisabledWhileRunning << widget;
+  };
+  for (QWidget* widget : this->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+  {
+    if (widget != runningSection)
+    {
+      disableWidget(widget);
+      continue;
+    }
+    // The running section contains the kept widgets, so disable its widgets individually
+    for (QWidget* sectionWidget : runningSection->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+    {
+      disableWidget(sectionWidget);
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::unlockWidgetsAfterRunning()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  for (QPointer<QWidget>& widget : d->WidgetsDisabledWhileRunning)
+  {
+    if (widget)
+    {
+      widget->setEnabled(true);
+    }
+  }
+  d->WidgetsDisabledWhileRunning.clear();
 }
 
 //-----------------------------------------------------------------------------
@@ -1643,6 +1708,16 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
+  // While the calculation is running, the button cancels it
+  if (d->RunningDoseEngine)
+  {
+    d->RunningDoseEngine->requestCancel();
+    d->pushButton_CalculateDose->setEnabled(false);
+    d->label_CalculateDoseStatus->setText(tr("Cancelling..."));
+    d->plainTextEdit_DoseCalculationLog->appendPlainText(tr("Cancelling..."));
+    return;
+  }
+
   d->label_CalculateDoseStatus->setText(tr("Starting dose calculation..."));
 
   if (!this->mrmlScene())
@@ -1666,32 +1741,6 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     return;
   }
 
-  // Create and select output dose volume if missing
-  if (!d->checkBox_InversePlanning->isChecked() && !planNode->GetOutputTotalDoseVolumeNode())
-  {
-    vtkIdType planShItemID = shNode->GetItemByDataNode(planNode);
-    if (!planShItemID)
-    {
-      qCritical() << Q_FUNC_INFO << ": Invalid subject hierarchy item for plan " << planNode->GetName();
-      return;
-    }
-    vtkSmartPointer<vtkMRMLScalarVolumeNode> newDoseVolume = vtkSmartPointer<vtkMRMLScalarVolumeNode>::New();
-    std::string newDoseVolumeName = std::string(planNode->GetName()) + "_TotalDose";
-    newDoseVolume->SetName(newDoseVolumeName.c_str());
-    this->mrmlScene()->AddNode(newDoseVolume);
-
-    // Move total dose volume under study (same branch as plan)
-    shNode->SetItemParent(shNode->GetItemByDataNode(newDoseVolume), shNode->GetItemParent(planShItemID));
-
-    // Set volume to plan
-    planNode->SetAndObserveOutputTotalDoseVolumeNode(newDoseVolume);
-
-    // Set also on UI
-    bool wasBlocked = d->MRMLNodeComboBox_DoseVolume->blockSignals(true);
-    d->MRMLNodeComboBox_DoseVolume->setCurrentNode(newDoseVolume);
-    d->MRMLNodeComboBox_DoseVolume->blockSignals(wasBlocked);
-  }
-
   // Get selected dose engine
   qSlicerAbstractDoseEngine* selectedEngine =
     qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName());
@@ -1712,6 +1761,33 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     return;
   }
 
+  // Create and select output dose volume if missing
+  vtkSmartPointer<vtkMRMLScalarVolumeNode> newDoseVolume;
+  if (!d->checkBox_InversePlanning->isChecked() && !planNode->GetOutputTotalDoseVolumeNode())
+  {
+    vtkIdType planShItemID = shNode->GetItemByDataNode(planNode);
+    if (!planShItemID)
+    {
+      qCritical() << Q_FUNC_INFO << ": Invalid subject hierarchy item for plan " << planNode->GetName();
+      return;
+    }
+    newDoseVolume = vtkSmartPointer<vtkMRMLScalarVolumeNode>::New();
+    std::string newDoseVolumeName = std::string(planNode->GetName()) + "_TotalDose";
+    newDoseVolume->SetName(newDoseVolumeName.c_str());
+    this->mrmlScene()->AddNode(newDoseVolume);
+
+    // Move total dose volume under study (same branch as plan)
+    shNode->SetItemParent(shNode->GetItemByDataNode(newDoseVolume), shNode->GetItemParent(planShItemID));
+
+    // Set volume to plan
+    planNode->SetAndObserveOutputTotalDoseVolumeNode(newDoseVolume);
+
+    // Set also on UI
+    bool wasBlocked = d->MRMLNodeComboBox_DoseVolume->blockSignals(true);
+    d->MRMLNodeComboBox_DoseVolume->setCurrentNode(newDoseVolume);
+    d->MRMLNodeComboBox_DoseVolume->blockSignals(wasBlocked);
+  }
+
   // Start timer
   QElapsedTimer time;
   time.start();
@@ -1721,7 +1797,26 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
   // Start a fresh log for this run
   d->plainTextEdit_DoseCalculationLog->clear();
   d->CollapsibleButton_DoseCalculationLog->setCollapsed(false);
-  d->pushButton_CalculateDose->setEnabled(false);
+
+  // Turn the button into a cancel button. Without engine support the calculation can only stop between beams.
+  d->RunningDoseEngine = selectedEngine;
+  this->lockWidgetsWhileRunning(d->CollapsibleButton_DoseCalculation,
+    { d->pushButton_CalculateDose, d->label_CalculateDoseStatus, d->CollapsibleButton_DoseCalculationLog });
+  QString calculateButtonText = d->pushButton_CalculateDose->text();
+  d->pushButton_CalculateDose->setText(tr("Cancel"));
+  d->pushButton_CalculateDose->setEnabled(true);
+  // Slicer does not respond while such an engine calculates a beam, so the tooltip can't be shown then.
+  // The note is therefore also written to the log.
+  QString cancelNote;
+  if (selectedEngine->canCancel())
+  {
+    d->pushButton_CalculateDose->setToolTip(tr("Cancel the calculation"));
+  }
+  else
+  {
+    cancelNote = tr("'%1' can't stop within a beam. Cancelling stops the calculation after the current beam.").arg(selectedEngine->name());
+    d->pushButton_CalculateDose->setToolTip(cancelNote);
+  }
 
   // Calculate dose
   QString errorMessage;
@@ -1729,19 +1824,39 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
   {
     QString message = tr("Starting dose influence matrix calculation...");
     qDebug() << Q_FUNC_INFO << ": " << message;
-    this->onDoseEngineLogMessageAdded(tr("Starting dose influence matrix calculation of plan '%1' using %2")
+    d->plainTextEdit_DoseCalculationLog->appendPlainText(tr("Starting dose influence matrix calculation of plan '%1' using %2")
       .arg(QString::fromUtf8(planNode->GetName())).arg(selectedEngine->name()));
+    if (!cancelNote.isEmpty())
+    {
+      d->plainTextEdit_DoseCalculationLog->appendPlainText(tr("Note: %1").arg(cancelNote));
+    }
     errorMessage = d->DoseEngineLogic->calculateDoseInfluenceMatrix(planNode);
   }
   else
   {
     QString message = tr("Starting forward dose calculation...");
     qDebug() << Q_FUNC_INFO << ": " << message;
-    this->onDoseEngineLogMessageAdded(tr("Starting dose calculation of plan '%1' using %2")
+    d->plainTextEdit_DoseCalculationLog->appendPlainText(tr("Starting dose calculation of plan '%1' using %2")
       .arg(QString::fromUtf8(planNode->GetName())).arg(selectedEngine->name()));
+    if (!cancelNote.isEmpty())
+    {
+      d->plainTextEdit_DoseCalculationLog->appendPlainText(tr("Note: %1").arg(cancelNote));
+    }
     errorMessage = d->DoseEngineLogic->calculateDose(planNode);
   }
 
+  bool cancelled = selectedEngine->isCancelRequested();
+  if (!errorMessage.isEmpty() && newDoseVolume && !newDoseVolume->GetImageData())
+  {
+    // No total dose was calculated, so don't leave the empty volume in the scene.
+    // Unselect it first, otherwise the combobox selects another volume (e.g. the CT) as output.
+    d->MRMLNodeComboBox_DoseVolume->setCurrentNode(nullptr);
+    planNode->SetAndObserveOutputTotalDoseVolumeNode(nullptr);
+    this->mrmlScene()->RemoveNode(newDoseVolume);
+  }
+  d->RunningDoseEngine = nullptr;
+  this->unlockWidgetsAfterRunning();
+  d->pushButton_CalculateDose->setText(calculateButtonText);
   this->updateCalculationButtonsState();
 
   if (errorMessage.isEmpty())
@@ -1750,6 +1865,12 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
     qDebug() << Q_FUNC_INFO << ": " << message;
     d->label_CalculateDoseStatus->setText(message);
     d->plainTextEdit_DoseCalculationLog->appendPlainText(message);
+  }
+  else if (cancelled)
+  {
+    // Results of the finished beams are kept
+    d->label_CalculateDoseStatus->setText(errorMessage);
+    d->plainTextEdit_DoseCalculationLog->appendPlainText(errorMessage);
   }
   else
   {
@@ -1766,6 +1887,17 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
 void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  // While the optimization is running, the button stops it
+  if (d->RunningPlanOptimizer)
+  {
+    d->RunningPlanOptimizer->requestCancel();
+    d->pushButton_OptimizePlan->setEnabled(false);
+    QString message = tr("Stopping...");
+    d->label_OptimizationStatus->setText(message);
+    d->plainTextEdit_OptimizationLog->appendPlainText(message);
+    return;
+  }
 
   d->label_OptimizationStatus->setText(tr("Starting optimization..."));
 
@@ -1809,6 +1941,7 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
 
   // Optimize
   QString errorMessage;
+  bool stopped = false;
 
   if (d->checkBox_InversePlanning->isChecked())
   {
@@ -1818,19 +1951,48 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizePlanClicked()
     // Start a fresh log for this run
     d->plainTextEdit_OptimizationLog->clear();
     d->CollapsibleButton_OptimizationLog->setCollapsed(false);
-    this->onOptimizerLogMessageAdded(tr("Starting optimization of plan '%1' using %2")
+    d->plainTextEdit_OptimizationLog->appendPlainText(tr("Starting optimization of plan '%1' using %2")
       .arg(QString::fromUtf8(planNode->GetName())).arg(selectedEngine->name()));
-    d->pushButton_OptimizePlan->setEnabled(false);
+
+    // Turn the button into a stop button
+    d->RunningPlanOptimizer = selectedEngine;
+    this->lockWidgetsWhileRunning(d->CollapsibleButton_Optimization,
+      { d->pushButton_OptimizePlan, d->label_OptimizationStatus, d->CollapsibleButton_OptimizationLog });
+    QString optimizeButtonText = d->pushButton_OptimizePlan->text();
+    d->pushButton_OptimizePlan->setText(tr("Stop"));
+    d->pushButton_OptimizePlan->setEnabled(selectedEngine->canCancel());
+    d->pushButton_OptimizePlan->setToolTip(selectedEngine->canCancel()
+      ? tr("Stop the optimization and show the best result so far")
+      : tr("'%1' does not support stopping early").arg(selectedEngine->name()));
+
     errorMessage = d->PlanOptimizerLogic->optimizePlan(planNode);
+    stopped = selectedEngine->isCancelRequested();
+
+    d->RunningPlanOptimizer = nullptr;
+    this->unlockWidgetsAfterRunning();
+    d->pushButton_OptimizePlan->setText(optimizeButtonText);
     this->updateCalculationButtonsState();
   }
 
-  if (errorMessage.isEmpty())
+  if (errorMessage.isEmpty() && stopped)
+  {
+    QString message = tr("Optimization stopped after %1 s. The best result so far is shown.").arg(static_cast<double>(time.elapsed() / 1000.0));
+    qDebug() << Q_FUNC_INFO << ": " << message;
+    d->label_OptimizationStatus->setText(message);
+    d->plainTextEdit_OptimizationLog->appendPlainText(message);
+  }
+  else if (errorMessage.isEmpty())
   {
     QString message = tr("Optimization calculated successfully in %1 s").arg(static_cast<double>(time.elapsed() / 1000.0));
     qDebug() << Q_FUNC_INFO << ": " << message;
     d->label_OptimizationStatus->setText(message);
     d->plainTextEdit_OptimizationLog->appendPlainText(message);
+  }
+  else if (stopped)
+  {
+    // Stopped before a result was available
+    d->label_OptimizationStatus->setText(errorMessage);
+    d->plainTextEdit_OptimizationLog->appendPlainText(errorMessage);
   }
   else
   {
@@ -1895,7 +2057,10 @@ void qSlicerExternalBeamPlanningModuleWidget::onProgressUpdated(double progress)
     progressMessage = tr("Dose influence matrix calculation in progress: %1 %").arg(progressPercent);
   else
     progressMessage = tr("Dose calculation in progress: %1 %").arg(progressPercent);
-  d->label_CalculateDoseStatus->setText(progressMessage);
+  if (!d->RunningDoseEngine || !d->RunningDoseEngine->isCancelRequested())
+  {
+    d->label_CalculateDoseStatus->setText(progressMessage);
+  }
   QApplication::processEvents();
 }
 
@@ -1913,9 +2078,10 @@ void qSlicerExternalBeamPlanningModuleWidget::onOptimizerProgressInfoUpdated(QSt
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
-  QString progressMessage;
-  progressMessage = tr("Optimization in progress: ") + info;
-  d->label_OptimizationStatus->setText(progressMessage);
+  if (!d->RunningPlanOptimizer || !d->RunningPlanOptimizer->isCancelRequested())
+  {
+    d->label_OptimizationStatus->setText(tr("Optimization in progress: ") + info);
+  }
   QApplication::processEvents();
 }
 

@@ -5,7 +5,14 @@ import logging
 import time
 from scipy.sparse import coo_matrix
 from DoseEngines import *
-from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, PyRadPlanProgressLogger, BodySegmentCreationCanceled
+from Python.PyRadPlanUtils import (
+  prepareCt,
+  prepareCst,
+  preparePln,
+  PyRadPlanProgressLogger,
+  BodySegmentCreationCanceled,
+  createComputeControl,
+)
 
 from slicer.i18n import translate
 
@@ -25,6 +32,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.isInverse = True #pyRadPlan has Inverse planning capabilities, i.e., it can compute a dose influence matrix
     scriptedEngine.canDoIonPlan = True
     scriptedEngine.supportsBodySegment = True
+    scriptedEngine.canCancel = True
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
   #------------------------------------------------------------------------------
@@ -56,20 +64,31 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
 
   #------------------------------------------------------------------------------
   def _runWithLog(self, calculation, beamNode, description):
-    from pyRadPlan.core import observe_reports
+    from pyRadPlan.core import observe_reports, observe_control, ComputeCancelledError
 
     with self.forwardLogging(_FORWARDED_LOGGERS) as logHandler:
       try:
         logger.info(f"Starting pyRadPlan {description} for beam '{beamNode.GetName()}'")
-        with observe_reports(PyRadPlanProgressLogger(self.log, flush=logHandler.flush)):
+        with observe_reports(PyRadPlanProgressLogger(self.log, flush=logHandler.flush)), \
+             observe_control(createComputeControl(self.scriptedEngine)):
           return calculation(beamNode)
       except BodySegmentCreationCanceled as e:
         logger.warning(f"pyRadPlan {description} stopped: {e}")
         return f"pyRadPlan {description} stopped: {e}"
+      except ComputeCancelledError:
+        logger.info(f"pyRadPlan {description} cancelled for beam '{beamNode.GetName()}'")
+        return f"pyRadPlan {description} cancelled"
       except Exception as e:
         # Traceback goes to the dose calculation log and the error log
         logger.exception(f"pyRadPlan {description} failed")
         return f"pyRadPlan {description} failed for beam '{beamNode.GetName()}': {e}"
+
+  #------------------------------------------------------------------------------
+  def _stopIfCancelRequested(self):
+    """Stop between steps that pyRadPlan does not check itself, e.g. after the stf generation."""
+    from pyRadPlan.core import ComputeCancelledError
+    if self.scriptedEngine.isCancelRequested():
+      raise ComputeCancelledError("Cancelled on request")
 
   #------------------------------------------------------------------------------
   def calculateDoseUsingEngine(self, beamNode, resultDoseVolumeNode):
@@ -113,6 +132,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     stf = generate_stf(ct, cst, pln)
     tEnd = time.time()
     logger.info(f"Time to generate STF: {tEnd - tStart}")
+    self._stopIfCancelRequested()
 
     # Calculate Dose Influence Matrix ("dij")
     tStart = time.time()
@@ -173,6 +193,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     stf = generate_stf(ct, cst, pln)
     tEnd = time.time()
     logger.info(f"Time to generate STF: {tEnd - tStart}")
+    self._stopIfCancelRequested()
 
     # Calculate Dose Influence Matrix ("dij")
     tStart = time.time()

@@ -49,6 +49,7 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool isInverse READ isInverse WRITE setIsInverse)
   Q_PROPERTY(bool canDoIonPlan READ canDoIonPlan WRITE setCanDoIonPlan)
   Q_PROPERTY(bool supportsBodySegment READ supportsBodySegment WRITE setSupportsBodySegment)
+  Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
@@ -85,6 +86,20 @@ public:
 
   /// Set body segment support
   virtual void setSupportsBodySegment(bool supportsBodySegment);
+
+  /// Whether the engine can stop the calculation of a beam when cancelling is requested
+  bool canCancel()const;
+
+  /// Set cancel support
+  virtual void setCanCancel(bool canCancel);
+
+  /// Request to cancel the running calculation.
+  /// Engines that support cancelling check \sa isCancelRequested during the calculation and return early.
+  /// Without engine support the calculation stops before the next beam.
+  Q_INVOKABLE void requestCancel();
+
+  /// Whether cancelling the running calculation was requested
+  Q_INVOKABLE bool isCancelRequested()const;
 
 // Dose calculation related functions
 public:
@@ -305,6 +320,13 @@ protected:
   /// Does the dose engine support body segment? (i.e. uses specified body segment for dose calculation)
   /// Is false by default, but can be set in the dose engine constructor
   bool m_SupportsBodySegment = false;
+
+  /// Can the dose engine stop the calculation of a beam when cancelling is requested?
+  /// Is false by default, but can be set in the dose engine constructor
+  bool m_CanCancel = false;
+
+  /// Set by \sa requestCancel, reset by the dose engine logic at the start of each calculation
+  bool m_CancelRequested = false;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

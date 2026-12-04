@@ -68,6 +68,10 @@ public:
   /// \sa name
   void setName(QString name) override;
 
+  /// Set the cancel support bool
+  /// \sa canCancel
+  void setCanCancel(bool canCancel) override;
+
   /// Get the available objectives for the optimizer
   virtual void setAvailableObjectives();
 
