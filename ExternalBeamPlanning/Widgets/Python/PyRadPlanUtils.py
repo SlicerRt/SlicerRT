@@ -320,3 +320,24 @@ class PyRadPlanProgressLogger:
     # Forward log messages queued by worker threads
     if self.flush is not None:
       self.flush()
+
+
+#------------------------------------------------------------------------------
+def createComputeControl(scriptedObject):
+  """
+  Create a pyRadPlan ComputeControl that requests a stop when cancelling is requested for the given
+  scripted dose engine or optimizer. Use it with pyRadPlan.core.observe_control: pyRadPlan then
+  checks it at its progress steps and solver iterations.
+  """
+  import threading
+  from pyRadPlan.core import ComputeControl
+
+  class SlicerComputeControl(ComputeControl):
+    @property
+    def stop_requested(self):
+      # The cancel request is set from the GUI, which runs in the main thread
+      if threading.current_thread() is threading.main_thread() and scriptedObject.isCancelRequested():
+        return True
+      return super().stop_requested
+
+  return SlicerComputeControl()

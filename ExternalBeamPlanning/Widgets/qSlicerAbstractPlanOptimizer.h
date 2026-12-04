@@ -47,6 +47,7 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractPlanOpt
   /// Cannot be empty.
   /// \sa name(), \sa setName()
   Q_PROPERTY(QString name READ name WRITE setName)
+  Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created dose volumes
@@ -64,6 +65,20 @@ public:
   /// Set the name of the plan optimizer
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);
+
+  /// Whether the optimizer can stop early and return its best result so far when cancelling is requested
+  bool canCancel()const;
+  /// Set cancel support
+  /// NOTE: this can only be used in python scripted ones, C++ optimizers set it in the constructor
+  virtual void setCanCancel(bool canCancel);
+
+  /// Request to stop the running optimization.
+  /// Optimizers that support it check \sa isCancelRequested during the optimization
+  /// and return their best result so far.
+  Q_INVOKABLE void requestCancel();
+
+  /// Whether stopping the running optimization was requested
+  Q_INVOKABLE bool isCancelRequested()const;
 
 public:
   /// Structure to represent objective functions (only name and parameters)
@@ -118,6 +133,12 @@ protected:
 protected:
   /// Name of the engine. Must be set in plan optimizer constructor
   QString m_Name;
+
+  /// Can the optimizer stop early when cancelling is requested? False by default
+  bool m_CanCancel = false;
+
+  /// Set by \sa requestCancel, reset by the plan optimizer logic at the start of each optimization
+  bool m_CancelRequested = false;
 
 protected:
   QScopedPointer<qSlicerAbstractPlanOptimizerPrivate> d_ptr;

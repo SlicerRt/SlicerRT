@@ -90,6 +90,10 @@ public:
                           qSlicerIpoptOptimizer::Array>()>                         constraintBoundsFunction;
   int numConstraints = 0;
 
+  // Called after each iteration with the iteration number and objective value.
+  // Returning false stops the solver, which then returns its current iterate.
+  std::function<bool(int, double)> iterationCallback;
+
   SmartPtr<qSlicerIpoptOptimizer::IpoptProblem> validateIpoptProblem(
     const qSlicerIpoptOptimizer::Array& x0);
 
@@ -203,6 +207,9 @@ public:
       bestInfPr = inf_pr;
       bestX     = lastEvalX;
     }
+    if (d->iterationCallback) {
+      return d->iterationCallback(static_cast<int>(iter), obj_value);
+    }
     return true;
   }
 
@@ -269,8 +276,9 @@ public:
   {
     // Use the best iterate (lowest constraint violation) rather than the final
     // iterate, which may be worse when the solver exits at max iterations.
+    // When stopped by the user, the final iterate is the latest one, so it is kept.
     bool converged = (status == SUCCESS || status == STOP_AT_ACCEPTABLE_POINT);
-    bool useBest   = !converged && !bestX.empty();
+    bool useBest   = !converged && status != USER_REQUESTED_STOP && !bestX.empty();
     d->lastResult.solution = useBest ? bestX : Array(x, x + n);
     d->lastResult.final_objective_value = obj_value;
     d->lastResult.status = static_cast<ApplicationReturnStatus>(status);
@@ -326,6 +334,7 @@ qSlicerIpoptOptimizer::qSlicerIpoptOptimizer(QObject* parent)
   , d_ptr(new qSlicerIpoptOptimizerPrivate(*this))
 {
   this->m_Name = NAME;
+  this->m_CanCancel = true;
   this->setAvailableObjectives();
 }
 
@@ -958,6 +967,8 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   std::vector<vtkSmartPointer<vtkMRMLRTObjectiveNode>> objectives,
   vtkMRMLScalarVolumeNode* resultOptimizationVolumeNode)
 {
+  Q_D(qSlicerIpoptOptimizer);
+
   if (!planNode || !resultOptimizationVolumeNode)
     return tr("Invalid plan or result volume node");
   if (objectives.empty())
@@ -1149,8 +1160,6 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
 
   // ── Step 3b: wire constraints ──
   {
-    Q_D(qSlicerIpoptOptimizer);
-
     // Compute total constraint count
     int totalCon = 0;
     for (auto& sc : structConstraints)
@@ -1231,9 +1240,30 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   // Scale initial weights so the mean dose in the most demanding MinDose
   Array w0(totalBixels, 1.0 / totalBixels);
 
+  // Report each iteration, which also lets the user stop the optimization
+  int lastIteration = 0;
+  d->iterationCallback = [this, &lastIteration](int iteration, double objective)
+  {
+    lastIteration = iteration;
+    emit progressInfoUpdated(tr("iteration %1, objective %2").arg(iteration).arg(objective, 0, 'g', 4));
+    return !this->isCancelRequested();
+  };
   Result result = solveProblem(w0);
-  if (!result.success)
+  d->iterationCallback = nullptr;
+
+  bool stoppedByUser = this->isCancelRequested() && !result.solution.empty();
+  if (stoppedByUser && lastIteration == 0)
+  {
+    return tr("Optimization stopped before the first solver iteration (no result)");
+  }
+  if (stoppedByUser)
+  {
+    emit logMessageAdded(tr("Optimization stopped by the user. Using the latest iterate."));
+  }
+  else if (!result.success)
+  {
     return tr("IPOPT solver did not converge (status %1)").arg(result.status);
+  }
 
   // ── Step 5: compute and store result dose volume ──
   Eigen::VectorXd wOpt = Eigen::Map<Eigen::VectorXd>(

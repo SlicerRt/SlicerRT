@@ -131,6 +131,11 @@ protected:
   /// Enable/disable IPOPT Advanced Settings
   void setIpoptAdvancedSettingsEnabled(bool enabled, const QString& disabledReason);
 
+  /// Disable the module GUI while a calculation is running, except the given widgets of the running section
+  void lockWidgetsWhileRunning(QWidget* runningSection, const QList<QWidget*>& keptWidgets);
+  /// Enable the widgets again that were disabled by \sa lockWidgetsWhileRunning
+  void unlockWidgetsAfterRunning();
+
 protected slots:
 
 #if defined(EXTENSION_BUILDS_IPOPT)

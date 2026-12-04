@@ -224,6 +224,8 @@ QString qSlicerDoseEngineLogic::calculateDose(vtkMRMLRTPlanNode* planNode)
     return errorString;
   }
 
+  selectedEngine->m_CancelRequested = false;
+
   if (planNode->GetNumberOfBeams() == 0)
   {
     errorMessage = tr("The plan contains no beams");
@@ -248,10 +250,21 @@ QString qSlicerDoseEngineLogic::calculateDose(vtkMRMLRTPlanNode* planNode)
       progress = (double)currentBeamIndex / (numberOfBeams+1);
       emit progressUpdated(progress);
 
+      // A cancel request is processed while the progress is shown, so check it before each beam
+      if (selectedEngine->isCancelRequested())
+      {
+        return this->cancelledMessage(currentBeamIndex, numberOfBeams);
+      }
+
       emit logMessageAdded(tr("Beam '%1' (%2/%3)").arg(QString::fromUtf8(beamNode->GetName())).arg(currentBeamIndex + 1).arg(numberOfBeams));
 
       // Calculate dose for current beam
       errorMessage = selectedEngine->calculateDose(beamNode);
+      if (!errorMessage.isEmpty() && selectedEngine->isCancelRequested())
+      {
+        // The engine stopped within the beam
+        return this->cancelledMessage(currentBeamIndex, numberOfBeams);
+      }
       if (!errorMessage.isEmpty())
       {
         qCritical() << Q_FUNC_INFO << ": " << errorMessage;
@@ -305,6 +318,8 @@ QString qSlicerDoseEngineLogic::calculateDoseInfluenceMatrix(vtkMRMLRTPlanNode* 
       return errorString;
   }
 
+  selectedEngine->m_CancelRequested = false;
+
   if (planNode->GetNumberOfBeams() == 0)
   {
     errorMessage = tr("The plan contains no beams");
@@ -329,10 +344,21 @@ QString qSlicerDoseEngineLogic::calculateDoseInfluenceMatrix(vtkMRMLRTPlanNode* 
       progress = (double)currentBeamIndex / (numberOfBeams + 1);
       emit progressUpdated(progress);
 
+      // A cancel request is processed while the progress is shown, so check it before each beam
+      if (selectedEngine->isCancelRequested())
+      {
+        return this->cancelledMessage(currentBeamIndex, numberOfBeams);
+      }
+
       emit logMessageAdded(tr("Beam '%1' (%2/%3)").arg(QString::fromUtf8(beamNode->GetName())).arg(currentBeamIndex + 1).arg(numberOfBeams));
 
       // Calculate dose for current beam
       errorMessage = selectedEngine->calculateDoseInfluenceMatrix(beamNode);
+      if (!errorMessage.isEmpty() && selectedEngine->isCancelRequested())
+      {
+        // The engine stopped within the beam
+        return this->cancelledMessage(currentBeamIndex, numberOfBeams);
+      }
       if (!errorMessage.isEmpty())
       {
         qCritical() << Q_FUNC_INFO << ": " << errorMessage;
@@ -351,6 +377,14 @@ QString qSlicerDoseEngineLogic::calculateDoseInfluenceMatrix(vtkMRMLRTPlanNode* 
   emit progressUpdated(progress);
 
   return QString();
+}
+
+//---------------------------------------------------------------------------
+QString qSlicerDoseEngineLogic::cancelledMessage(int numberOfFinishedBeams, int numberOfBeams)
+{
+  QString message = tr("Cancelled after %1 of %2 beam(s)").arg(numberOfFinishedBeams).arg(numberOfBeams);
+  qDebug() << Q_FUNC_INFO << ": " << message;
+  return message;
 }
 
 //---------------------------------------------------------------------------
