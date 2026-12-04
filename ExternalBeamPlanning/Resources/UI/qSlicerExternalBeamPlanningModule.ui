@@ -301,12 +301,15 @@
             <item>
              <widget class="QLabel" name="label_RxDose">
               <property name="text">
-               <string>Rx dose (Gy):</string>
+               <string>Rx dose per fraction (Gy):</string>
               </property>
              </widget>
             </item>
             <item>
              <widget class="QDoubleSpinBox" name="doubleSpinBox_RxDose">
+              <property name="toolTip">
+               <string>Prescription dose per fraction. The total prescription dose is this dose times the number of fractions.</string>
+              </property>
               <property name="maximum">
                <double>200.000000000000000</double>
               </property>
@@ -315,6 +318,29 @@
               </property>
               <property name="value">
                <double>1.000000000000000</double>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_NumberOfFractions">
+              <property name="text">
+               <string>Fractions:</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="spinBox_NumberOfFractions">
+              <property name="toolTip">
+               <string>Number of fractions of the plan</string>
+              </property>
+              <property name="minimum">
+               <number>1</number>
+              </property>
+              <property name="maximum">
+               <number>999</number>
+              </property>
+              <property name="value">
+               <number>30</number>
               </property>
              </widget>
             </item>

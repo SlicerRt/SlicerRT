@@ -216,10 +216,15 @@ public:
   /// Set optimization engine name
   void SetPlanOptimizerName(const char* optimizerName);
 
-  /// Get prescription dose
+  /// Get prescription dose per fraction (Gy)
   vtkGetMacro(RxDose, double);
-  /// Set prescription dose
+  /// Set prescription dose per fraction (Gy)
   vtkSetMacro(RxDose, double);
+
+  /// Get number of fractions
+  vtkGetMacro(NumberOfFractions, int);
+  /// Set number of fractions
+  vtkSetClampMacro(NumberOfFractions, int, 1, VTK_INT_MAX);
 
   /// Get dose grid spacing
   vtkGetVector3Macro(DoseGridSpacing, double);
@@ -266,8 +271,11 @@ protected:
   /// Set isocenter specification (for ReadXMLAttributes method)
   void SetIsocenterSpecification(int isocenterSpec);
 
-  /// Prescription dose (Gy)
+  /// Prescription dose per fraction (Gy)
   double RxDose{ 1.0 };
+
+  /// Number of fractions. The total prescription dose is RxDose times the number of fractions
+  int NumberOfFractions{ 30 };
 
   /// Target segment IDs in target segmentation node
   std::vector<std::string> TargetSegmentIDs;

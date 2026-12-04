@@ -440,6 +440,7 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
 
   connect( d->comboBox_DoseEngine, SIGNAL(currentTextChanged(const QString&)), this, SLOT(doseEngineChanged(const QString&)) );
   connect( d->doubleSpinBox_RxDose, SIGNAL(valueChanged(double)), this, SLOT(rxDoseChanged(double)) );
+  connect( d->spinBox_NumberOfFractions, SIGNAL(valueChanged(int)), this, SLOT(numberOfFractionsChanged(int)) );
 
   // Output section
   connect( d->MRMLNodeComboBox_DoseVolume, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(doseVolumeNodeChanged(vtkMRMLNode*)) );
@@ -625,7 +626,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   // Set prescription
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
+  d->spinBox_NumberOfFractions->setValue(planNode->GetNumberOfFractions());
 
+  this->updateDoseEngineDependentWidgets();
   this->updateCalculationButtonsState();
   this->updateSegmentationWarning();
 }
@@ -976,6 +979,23 @@ void qSlicerExternalBeamPlanningModuleWidget::rxDoseChanged(double value)
 
   planNode->DisableModifiedEventOn();
   planNode->SetRxDose(value);
+  planNode->DisableModifiedEventOff();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::numberOfFractionsChanged(int value)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    qCritical() << Q_FUNC_INFO << ": Invalid RT plan node";
+    return;
+  }
+
+  planNode->DisableModifiedEventOn();
+  planNode->SetNumberOfFractions(value);
   planNode->DisableModifiedEventOff();
 }
 
@@ -1385,13 +1405,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
   //Check if Inverse Planning is selected
   bool inversePlanning = d->checkBox_InversePlanning->isChecked();
 
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's engine, as the plan may have changed even if the list did not
   qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
     qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
-  if (!ionPlan && !inversePlanning && engines.size() == d->comboBox_DoseEngine->count())
-  {
-    return;
-  }
 
   d->comboBox_DoseEngine->blockSignals(true);
   d->comboBox_DoseEngine->clear();
@@ -1453,16 +1469,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
     return;
   }
 
-  //Check if Inverse Planning is selected
-  bool inversePlanning = d->checkBox_InversePlanning->isChecked();
-
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's optimizer, as the plan may have changed even if the list did not
   qSlicerPlanOptimizerPluginHandler::PlanOptimizerListType engines =
     qSlicerPlanOptimizerPluginHandler::instance()->registeredPlanOptimizers();
-  if (!inversePlanning && engines.size() == d->comboBox_PlanOptimizer->count())
-  {
-    return;
-  }
 
   d->comboBox_PlanOptimizer->blockSignals(true);
   d->comboBox_PlanOptimizer->clear();
@@ -1536,7 +1545,29 @@ void qSlicerExternalBeamPlanningModuleWidget::doseEngineChanged(const QString &t
   planNode->SetDoseEngineName(selectedEngine->name().toUtf8().constData());
   planNode->DisableModifiedEventOff();
 
-  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(selectedEngine->supportsBodySegment());
+  this->updateDoseEngineDependentWidgets();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngineDependentWidgets()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractDoseEngine* engine = (planNode && planNode->GetDoseEngineName())
+    ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  if (!engine)
+  {
+    return;
+  }
+
+  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(engine->supportsBodySegment());
+
+  bool usesFractions = engine->usesNumberOfFractions();
+  d->label_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setToolTip(usesFractions ? tr("Number of fractions of the plan")
+    : tr("'%1' does not use the number of fractions").arg(engine->name()));
 }
 
 //-----------------------------------------------------------------------------

@@ -94,6 +94,7 @@ void vtkMRMLRTPlanNode::WriteXML(ostream& of, int nIndent)
   vtkMRMLWriteXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLWriteXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
   vtkMRMLWriteXMLBooleanMacro(IonPlanFlag, IonPlanFlag);
+  vtkMRMLWriteXMLIntMacro(NumberOfFractions, NumberOfFractions);
   vtkMRMLWriteXMLEndMacro();
 }
 
@@ -113,6 +114,7 @@ void vtkMRMLRTPlanNode::ReadXMLAttributes(const char** atts)
   vtkMRMLReadXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLReadXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
   vtkMRMLReadXMLBooleanMacro(IonPlanFlag, IonPlanFlag);
+  vtkMRMLReadXMLIntMacro(NumberOfFractions, NumberOfFractions);
   vtkMRMLReadXMLEndMacro();
 }
 
@@ -140,6 +142,7 @@ void vtkMRMLRTPlanNode::Copy(vtkMRMLNode *anode)
   vtkMRMLCopyStringMacro(PlanOptimizerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
+  vtkMRMLCopyIntMacro(NumberOfFractions);
   vtkMRMLCopyEndMacro();
 
   // Copy beams
@@ -181,6 +184,7 @@ void vtkMRMLRTPlanNode::CopyContent(vtkMRMLNode *anode, bool deepCopy/*=true*/)
   vtkMRMLCopyStringMacro(PlanOptimizerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
+  vtkMRMLCopyIntMacro(NumberOfFractions);
   vtkMRMLCopyEndMacro();
 }
 
@@ -199,6 +203,7 @@ void vtkMRMLRTPlanNode::PrintSelf(ostream& os, vtkIndent indent)
   vtkMRMLPrintIntMacro(IsocenterSpecification);
   vtkMRMLPrintVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLPrintBooleanMacro(IonPlanFlag);
+  vtkMRMLPrintIntMacro(NumberOfFractions);
 
   // Beams
   std::vector<vtkMRMLRTBeamNode*> beams;
