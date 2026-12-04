@@ -50,6 +50,7 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool canDoIonPlan READ canDoIonPlan WRITE setCanDoIonPlan)
   Q_PROPERTY(bool supportsBodySegment READ supportsBodySegment WRITE setSupportsBodySegment)
   Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
+  Q_PROPERTY(bool usesNumberOfFractions READ usesNumberOfFractions WRITE setUsesNumberOfFractions)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
@@ -100,6 +101,12 @@ public:
 
   /// Whether cancelling the running calculation was requested
   Q_INVOKABLE bool isCancelRequested()const;
+
+  /// Number of fractions of the plan is used by the engine
+  bool usesNumberOfFractions()const;
+
+  /// Set whether the number of fractions is used
+  virtual void setUsesNumberOfFractions(bool usesNumberOfFractions);
 
 // Dose calculation related functions
 public:
@@ -327,6 +334,10 @@ protected:
 
   /// Set by \sa requestCancel, reset by the dose engine logic at the start of each calculation
   bool m_CancelRequested = false;
+
+  /// Does the dose engine use the number of fractions of the plan?
+  /// Is false by default, but can be set in the dose engine constructor
+  bool m_UsesNumberOfFractions = false;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

@@ -33,15 +33,11 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.canDoIonPlan = True
     scriptedEngine.supportsBodySegment = True
     scriptedEngine.canCancel = True
+    scriptedEngine.usesNumberOfFractions = True
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
   #------------------------------------------------------------------------------
   def defineBeamParameters(self):
-    self.scriptedEngine.addBeamParameterSpinBox(
-    translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "numOfFractions", translate("DoseEngines.pyRadPlanEngine", "number of fractions"),
-    translate("DoseEngines.pyRadPlanEngine", "Range of noise added to the prescription dose (+- half of the percentage of the Rx dose)"),
-    0.0, 99.99, 30.0, 1.0, 2 )
-
     self.scriptedEngine.addBeamParameterComboBox(
     translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "radiationMode", translate("DoseEngines.pyRadPlanEngine", "radiation mode"), translate("DoseEngines.pyRadPlanEngine", "comment"),
     [translate("DoseEngines.pyRadPlanEngine", "photons"), translate("DoseEngines.pyRadPlanEngine", "protons"), translate("DoseEngines.pyRadPlanEngine", "carbons")], 0)

@@ -223,6 +223,12 @@ void qSlicerScriptedDoseEngine::setCanCancel(bool canCancel)
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  this->m_UsesNumberOfFractions = usesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedDoseEngine::calculateDoseUsingEngine(vtkMRMLRTBeamNode* beamNode, vtkMRMLScalarVolumeNode* resultDoseVolumeNode)
 {
   Q_D(const qSlicerScriptedDoseEngine);

@@ -116,7 +116,9 @@ def preparePln(beamNode, ct, doseGridFromBeamNode=False):
   pln = {
     "radiation_mode": availableRadiationModes[radiationMode],
     "machine": ['Generic'][slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'machine')],
-    "num_of_fractions": slicer.pyRadPlanEngine.scriptedEngine.doubleParameter(beamNode, 'numOfFractions'),
+    "num_of_fractions": planNode.GetNumberOfFractions(),
+    "prescribed_dose": planNode.GetRxDose() * planNode.GetNumberOfFractions(),
+    "dose_convention": "per_fraction",
     "prop_stf": {
       # Beam geometry settings
       "bixel_width": 5.0,

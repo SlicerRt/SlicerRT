@@ -87,10 +87,14 @@ protected slots:
   /// Enable dose calculation and optimization only if the plan has beams
   void updateCalculationButtonsState();
 
+  /// Enable the plan widgets that depend on the capabilities of the plan's dose engine
+  void updateDoseEngineDependentWidgets();
+
   /// Warn if the structure set does not seem to belong to the reference volume
   void updateSegmentationWarning();
 
   void rxDoseChanged(double);
+  void numberOfFractionsChanged(int);
   void doseEngineChanged(const QString &);
 
   // Output section

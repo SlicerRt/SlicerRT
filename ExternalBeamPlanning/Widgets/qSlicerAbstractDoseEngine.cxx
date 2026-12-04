@@ -183,6 +183,18 @@ bool qSlicerAbstractDoseEngine::isCancelRequested() const
   return this->m_CancelRequested;
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::usesNumberOfFractions() const
+{
+  return this->m_UsesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set usesNumberOfFractions by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {
