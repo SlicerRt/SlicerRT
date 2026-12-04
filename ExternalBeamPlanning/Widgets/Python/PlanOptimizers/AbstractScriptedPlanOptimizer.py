@@ -42,6 +42,12 @@ class AbstractScriptedPlanOptimizer():
         > with self.forwardLogging():
         >   logging.getLogger(__name__).info("message")
 
+      4. Stopping early
+        To let the user stop the optimization, set scriptedPlanOptimizer.canCancel = True in the
+        constructor, check self.scriptedPlanOptimizer.isCancelRequested() during the optimization
+        (e.g. after each iteration, together with self.progressInfo, which processes the request)
+        and return the best result so far.
+
       An example for a PlanOptimizer is the pyRadPlanPlanOptimizer
 
   """

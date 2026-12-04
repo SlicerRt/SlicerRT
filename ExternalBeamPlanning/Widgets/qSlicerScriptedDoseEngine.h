@@ -77,6 +77,10 @@ public:
   /// \sa supportsBodySegment
   void setSupportsBodySegment(bool supportsBodySegment);
 
+  /// Set the cancel support bool
+  /// \sa canCancel
+  void setCanCancel(bool canCancel) override;
+
 // Dose calculation related functions (API functions to call from the subclass)
 protected:
   /// Calculate dose for a single beam. Called by \sa CalculateDose that performs actions generic

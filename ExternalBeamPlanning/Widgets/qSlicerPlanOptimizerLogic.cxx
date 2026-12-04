@@ -92,6 +92,8 @@ QString qSlicerPlanOptimizerLogic::optimizePlan(vtkMRMLRTPlanNode* planNode)
     return errorString;
   }
 
+  selectedEngine->m_CancelRequested = false;
+
   if (planNode->GetNumberOfBeams() == 0)
   {
     errorMessage = tr("The plan contains no beams");

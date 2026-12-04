@@ -217,6 +217,12 @@ void qSlicerScriptedDoseEngine::setSupportsBodySegment(bool supportsBodySegment)
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setCanCancel(bool canCancel)
+{
+  this->m_CanCancel = canCancel;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedDoseEngine::calculateDoseUsingEngine(vtkMRMLRTBeamNode* beamNode, vtkMRMLScalarVolumeNode* resultDoseVolumeNode)
 {
   Q_D(const qSlicerScriptedDoseEngine);

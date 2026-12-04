@@ -99,6 +99,31 @@ void qSlicerAbstractPlanOptimizer::setName(QString name)
   qCritical() << Q_FUNC_INFO << ": Cannot set plan optimizer name by method, only in constructor";
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractPlanOptimizer::canCancel() const
+{
+  return this->m_CanCancel;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::setCanCancel(bool canCancel)
+{
+  Q_UNUSED(canCancel);
+  qCritical() << Q_FUNC_INFO << ": Cannot set canCancel by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::requestCancel()
+{
+  this->m_CancelRequested = true;
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractPlanOptimizer::isCancelRequested() const
+{
+  return this->m_CancelRequested;
+}
+
 //----------------------------------------------------------------------------
 QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
 {
@@ -147,8 +172,10 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
 
   // Get or create output optimization volume for plan
   vtkMRMLScalarVolumeNode* resultOptimizationVolumeNode = planNode->GetOutputTotalDoseVolumeNode();
+  bool resultVolumeCreated = false;
   if (!resultOptimizationVolumeNode)
   {
+    resultVolumeCreated = true;
     vtkNew<vtkMRMLScalarVolumeNode> newVolumeNode;
     // Give default name for result node (engine can give it a more meaningful name)
     std::string resultOptimizationNodeName = std::string(planNode->GetName()) + "_Optimization";
@@ -172,6 +199,11 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
   {
     // Add result optimized dose volume to plan
     this->addResultOptimizedDose(resultOptimizationVolumeNode, planNode);
+  }
+  else if (resultVolumeCreated)
+  {
+    // No result (failed or stopped too early), so don't leave an empty dose volume in the scene
+    planNode->GetScene()->RemoveNode(resultOptimizationVolumeNode);
   }
   return errorMessage;
 }

@@ -3,7 +3,7 @@ import numpy as np
 import logging
 from scipy.sparse import csc_matrix
 from PlanOptimizers import *
-from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln
+from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, createComputeControl
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -18,6 +18,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
   #------------------------------------------------------------------------------
   def __init__(self, scriptedEngine):
     scriptedEngine.name = 'pyRadPlan'
+    scriptedEngine.canCancel = True
     AbstractScriptedPlanOptimizer.__init__(self, scriptedEngine)
     self._logHandler = None
     self._logIterations = False
@@ -129,7 +130,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
       generate_stf,
       fluence_optimization,
     )
-    from pyRadPlan.core import observe_reports
+    from pyRadPlan.core import observe_reports, observe_control
     from pyRadPlan.dij import Dij, compose_beam_dijs
     from pyRadPlan.optimization.objectives import get_objective
 
@@ -216,6 +217,8 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
       beamIndex += 1
       self.progressInfo("get dijs ("+ str(beamIndex) + "/" + str(numberOfBeams) + ")")
+      if self.scriptedPlanOptimizer.isCancelRequested():
+        return "Optimization stopped before the fluence optimization started (no result)"
 
       beamNode = planNode.GetBeamByName(beamName)
       logger.info(f"Processing beam: {beamName}")
@@ -294,16 +297,25 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
 
     ########################################## Optimize dose #############################################
+    if self.scriptedPlanOptimizer.isCancelRequested():
+      return "Optimization stopped before the fluence optimization started (no result)"
+
     self.progressInfo("optimize fluence")
     logger.info("Starting fluence optimization")
 
     self._logIterations = self._checkSolver(pln)
 
+    # When stopping is requested, the solver returns its current fluence at the next iteration
     optInfo = {}
-    with observe_reports(self._onPyRadPlanReport):
+    with observe_reports(self._onPyRadPlanReport), observe_control(createComputeControl(self.scriptedPlanOptimizer)):
       fluence = fluence_optimization(ct, cst, stf, dij, pln, opt_info=optInfo)
 
-    logger.info(f"Fluence optimization finished: {optInfo.get('result_info', {})}")
+    resultInfo = optInfo.get('result_info', {})
+    logger.info(f"Fluence optimization finished: {resultInfo}")
+    if self.scriptedPlanOptimizer.isCancelRequested():
+      if resultInfo.get('num_iter') == 0:
+        return "Optimization stopped before the first solver iteration (no result)"
+      logger.info("Fluence optimization stopped by the user. The best result so far is used.")
 
     # Result
     result = dij.compute_result_ct_grid(fluence)

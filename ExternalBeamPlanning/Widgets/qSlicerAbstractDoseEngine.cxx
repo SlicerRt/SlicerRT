@@ -158,6 +158,31 @@ void qSlicerAbstractDoseEngine::setSupportsBodySegment(bool supportsBodySegment)
   qCritical() << Q_FUNC_INFO << ": Cannot set supportsBodySegment by method, only in constructor";
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::canCancel() const
+{
+  return this->m_CanCancel;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setCanCancel(bool canCancel)
+{
+  Q_UNUSED(canCancel);
+  qCritical() << Q_FUNC_INFO << ": Cannot set canCancel by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::requestCancel()
+{
+  this->m_CancelRequested = true;
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::isCancelRequested() const
+{
+  return this->m_CancelRequested;
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {
@@ -243,6 +268,11 @@ QString qSlicerAbstractDoseEngine::calculateDose(vtkMRMLRTBeamNode* beamNode)
   {
     // Add result dose volume to beam
     this->addResultDose(resultDoseVolumeNode, beamNode);
+  }
+  else
+  {
+    // No result (failed or cancelled), so don't leave an empty dose volume in the scene
+    beamNode->GetScene()->RemoveNode(resultDoseVolumeNode);
   }
 
   return errorMessage;

@@ -98,6 +98,10 @@ protected slots:
   void onSceneImportEnded(vtkObject* sceneObject);
 
 protected:
+  /// Message returned when a calculation is cancelled
+  QString cancelledMessage(int numberOfFinishedBeams, int numberOfBeams);
+
+protected:
   QScopedPointer<qSlicerDoseEngineLogic> d_ptr;
 
 private:

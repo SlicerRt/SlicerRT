@@ -192,6 +192,12 @@ void qSlicerScriptedPlanOptimizer::setName(QString name)
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedPlanOptimizer::setCanCancel(bool canCancel)
+{
+  this->m_CanCancel = canCancel;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedPlanOptimizer::optimizePlanUsingOptimizer(vtkMRMLRTPlanNode* planNode, std::vector<vtkSmartPointer<vtkMRMLRTObjectiveNode>> objectives, vtkMRMLScalarVolumeNode* resultOptimizationVolumeNode)
 {
   Q_D(const qSlicerScriptedPlanOptimizer);
