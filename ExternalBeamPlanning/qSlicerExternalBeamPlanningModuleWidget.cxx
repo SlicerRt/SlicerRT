@@ -81,6 +81,8 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QFontDatabase>
+#include <QFrame>
+#include <QGridLayout>
 #include <QItemSelection>
 #include <QMessageBox>
 #include <QSignalBlocker>
@@ -435,6 +437,23 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->checkBox_IsocenterAtTargetCenter, SIGNAL(stateChanged(int)), this, SLOT(isocenterAtTargetCenterCheckboxStateChanged(int)));
 
   connect(d->MRMLSegmentSelectorWidget_BodyStructure, SIGNAL(currentSegmentChanged(QString)), this, SLOT(bodySegmentChanged(const QString&)));
+
+  // Align the segment comboboxes with the comboboxes above. The selector indents them, and its
+  // single and multi selection comboboxes are in different columns, whose spacing remains.
+  for (QWidget* selector : { d->MRMLSegmentSelectorWidget_TargetStructure, d->MRMLSegmentSelectorWidget_BodyStructure })
+  {
+    QFrame* frame = selector->findChild<QFrame*>("frame_Segment");
+    if (frame && frame->layout())
+    {
+      frame->layout()->setContentsMargins(0, 0, 0, 0);
+    }
+    QFrame* indentedFrame = selector->findChild<QFrame*>("frame_SegmentIndented");
+    QGridLayout* grid = indentedFrame ? qobject_cast<QGridLayout*>(indentedFrame->layout()) : nullptr;
+    if (grid)
+    {
+      grid->setHorizontalSpacing(0);
+    }
+  }
 
   connect( d->checkBox_InversePlanning, SIGNAL(stateChanged(int)), this, SLOT(inversePlanningCheckboxStateChanged(int)));
 
