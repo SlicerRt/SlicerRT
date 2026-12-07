@@ -78,7 +78,7 @@ protected slots:
   void isocenterCoordinatesChanged(double* isocenterCoordinates);
   void centerViewToIsocenterClicked();
 
-  void ionPlanFlagCheckboxStateChanged(int state);
+  void radiationModeChanged(int index);
   void inversePlanningCheckboxStateChanged(int state);
 
   /// Update isocenter controls from isocenter markups fiducial
@@ -156,6 +156,9 @@ protected:
   void setup() override;
   void enter() override;
   void onEnter();
+
+  /// Populate radiation mode combobox from the modes of the registered dose engines
+  void updateRadiationModes();
 
   // Populate dose engines combobox from registered dose engines
   void updateDoseEngines();

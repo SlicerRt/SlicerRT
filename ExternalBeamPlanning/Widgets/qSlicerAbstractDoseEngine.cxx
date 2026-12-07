@@ -170,6 +170,18 @@ void qSlicerAbstractDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFracti
   qCritical() << Q_FUNC_INFO << ": Cannot set usesNumberOfFractions by method, only in constructor";
 }
 
+//-----------------------------------------------------------------------------
+QStringList qSlicerAbstractDoseEngine::supportedRadiationModes() const
+{
+  return this->m_SupportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set supportedRadiationModes by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {

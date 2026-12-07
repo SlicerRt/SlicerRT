@@ -223,6 +223,12 @@ void qSlicerScriptedDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFracti
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  this->m_SupportedRadiationModes = supportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedDoseEngine::calculateDoseUsingEngine(vtkMRMLRTBeamNode* beamNode, vtkMRMLScalarVolumeNode* resultDoseVolumeNode)
 {
   Q_D(const qSlicerScriptedDoseEngine);

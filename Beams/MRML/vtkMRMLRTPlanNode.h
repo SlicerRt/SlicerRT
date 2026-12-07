@@ -242,10 +242,25 @@ public:
   /// Set flag for inverse plan
   void SetInversePlanFlag(bool InversePlanFlag);
 
-  /// Get flag for ion plan
+  /// Get flag for ion plan. It follows the radiation mode \sa IsIonRadiationMode
   vtkGetMacro( IonPlanFlag, bool);
-  /// Set flag for ion plan
-  vtkSetMacro( IonPlanFlag, bool);
+  /// Set flag for ion plan. If it does not match the radiation mode, the mode is set to
+  /// protons (ion plan) or photons, e.g. for plans from DICOM, which only tell if it is an ion plan.
+  void SetIonPlanFlag(bool ionPlanFlag);
+
+  /// Get radiation mode of the plan
+  std::string GetRadiationMode() { return this->RadiationMode; };
+  /// Set radiation mode of the plan. It also sets the ion plan flag. Known modes are
+  /// "photons", "electrons", "positrons", "neutrons" (conventional beams) and "protons", "helium", "carbon", "oxygen" (ion beams).
+  /// Unknown modes are rejected. New modes have to be added to IsIonRadiationMode or IsNonIonRadiationMode.
+  void SetRadiationMode(const std::string& radiationMode);
+
+  /// Return true if the radiation mode uses ion beams (DICOM RT Ion Plan)
+  static bool IsIonRadiationMode(const std::string& radiationMode);
+  /// Return true if the radiation mode uses conventional beams (DICOM RT Plan)
+  static bool IsNonIonRadiationMode(const std::string& radiationMode);
+  /// Return the translated name of the radiation mode to show to the user
+  static std::string GetRadiationModeDisplayName(const std::string& radiationMode);
 
 protected:
   /// Create default plan POIs markups node
@@ -255,6 +270,10 @@ protected:
   /// proxy nodes they drive. Does nothing for a beam that is not part of a sequence. The beam itself
   /// is not removed. \sa RemoveBeam
   void RemoveSequencesForBeam(vtkMRMLRTBeamNode* beam);
+
+  /// Return true if the plan has beams. Unlike GetNumberOfBeams it has no side effects,
+  /// so it can be used while the scene is loaded or the node is not in a scene.
+  bool HasBeams();
 
 protected:
   vtkMRMLRTPlanNode();
@@ -305,6 +324,9 @@ protected:
 
   /// Flag, indicates that a plan node is an ion plan node
   bool IonPlanFlag{ false };
+
+  /// Radiation mode of the plan, named as in pyRadPlan
+  std::string RadiationMode{ "photons" };
 };
 
 #endif // __vtkMRMLRTPlanNode_h

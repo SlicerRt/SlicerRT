@@ -7,6 +7,7 @@ class MockPythonDoseEngine(AbstractScriptedDoseEngine):
 
   def __init__(self, scriptedEngine):
     scriptedEngine.name = 'Mock python'
+    scriptedEngine.supportedRadiationModes = ["photons"]
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
   def defineBeamParameters(self):

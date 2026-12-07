@@ -51,6 +51,7 @@ qSlicerMockDoseEngine::qSlicerMockDoseEngine(QObject* parent)
   this->m_Name = QString("Mock random");
 
   this->m_IsInverse = true;
+  this->m_SupportedRadiationModes = QStringList({ "photons" });
 }
 
 //----------------------------------------------------------------------------

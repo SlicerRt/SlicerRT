@@ -63,6 +63,7 @@ qSlicerPlmProtonDoseEngine::qSlicerPlmProtonDoseEngine(QObject* parent)
 {
   this->m_Name = QString("Plastimatch proton");
   this->m_CanDoIonPlan = true;
+  this->m_SupportedRadiationModes = QStringList({ "protons" });
 }
 
 //----------------------------------------------------------------------------

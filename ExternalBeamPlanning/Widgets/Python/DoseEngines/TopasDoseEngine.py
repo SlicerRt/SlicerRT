@@ -16,10 +16,14 @@ class TopasDoseEngine(AbstractScriptedDoseEngine):
   """ Topas python dose engine
   """
 
+  # TOPAS beam particle for each plan radiation mode
+  beamParticles = {"photons": "gamma", "electrons": "e-", "positrons": "e+", "neutrons": "neutron", "protons": "proton"}
+
   #------------------------------------------------------------------------------
   def __init__(self, scriptedEngine):
     scriptedEngine.name = 'Topas'
     scriptedEngine.canDoIonPlan = True  # TOPAS supports proton beams, which DICOM RT Ion Plan classifies as an ion plan
+    scriptedEngine.supportedRadiationModes = list(self.beamParticles.keys())
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
     # Define initial defaults for parameters that are stored in application settings
@@ -44,12 +48,6 @@ class TopasDoseEngine(AbstractScriptedDoseEngine):
   def defineBeamParameters(self):
     """Define beam parameters that can be configured"""
     tabName = translate("DoseEngines.TopasDoseEngine", "Topas parameters")
-
-    # Radiation mode (beam particle)
-    self.scriptedEngine.addBeamParameterComboBox(
-      tabName, 'radiationMode', translate("DoseEngines.TopasDoseEngine", "Radiation mode"),
-      translate("DoseEngines.TopasDoseEngine", "Particle type used for the simulation"),
-      ['proton', 'neutron', 'gamma', 'e-', 'e+'], 0)
 
     # Energy parameter
     self.scriptedEngine.addBeamParameterSpinBox(
@@ -178,7 +176,7 @@ class TopasDoseEngine(AbstractScriptedDoseEngine):
     """Main method to calculate dose using TOPAS.
 
     Uses TsRTIonSource from TOPAS dicom-interface if rtIonPlanFilePath is set,
-    otherwise falls back to a simple proton beam source.
+    otherwise falls back to a simple beam source with the particle of the plan's radiation mode.
     """
     try:
       logging.info("Starting TOPAS dose calculation...")
@@ -202,9 +200,7 @@ class TopasDoseEngine(AbstractScriptedDoseEngine):
       beamProperties['particlesPerHistory'] = self.scriptedEngine.doubleParameter(beamNode, 'particlesPerHistory')
       beamProperties['numberOfThreads'] = int(self.scriptedEngine.doubleParameter(beamNode, 'numberOfThreads'))
 
-      _radiationModes = ['proton', 'neutron', 'gamma', 'e-', 'e+']
-      radiationModeIdx = int(self.scriptedEngine.parameter(beamNode, 'radiationMode') or 0)
-      beamProperties['radiationMode'] = _radiationModes[radiationModeIdx]
+      beamProperties['radiationMode'] = self.beamParticles[planNode.GetRadiationMode()]
 
       topasDirectoryPath = self.scriptedEngine.parameter(beamNode, 'topasDirectory')
       topasBinaryPath = self.scriptedEngine.parameter(beamNode, 'topasBinary')

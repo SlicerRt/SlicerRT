@@ -50,6 +50,7 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool canDoIonPlan READ canDoIonPlan WRITE setCanDoIonPlan)
   Q_PROPERTY(bool supportsBodySegment READ supportsBodySegment WRITE setSupportsBodySegment)
   Q_PROPERTY(bool usesNumberOfFractions READ usesNumberOfFractions WRITE setUsesNumberOfFractions)
+  Q_PROPERTY(QStringList supportedRadiationModes READ supportedRadiationModes WRITE setSupportedRadiationModes)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
@@ -92,6 +93,13 @@ public:
 
   /// Set whether the number of fractions is used
   virtual void setUsesNumberOfFractions(bool usesNumberOfFractions);
+
+  /// Radiation modes the engine can calculate. Engines must set them, otherwise they are not offered.
+  /// Only modes known by vtkMRMLRTPlanNode::SetRadiationMode are offered, new modes have to be added there.
+  QStringList supportedRadiationModes()const;
+
+  /// Set the supported radiation modes
+  virtual void setSupportedRadiationModes(QStringList supportedRadiationModes);
 
 // Dose calculation related functions
 public:
@@ -316,6 +324,9 @@ protected:
   /// Does the dose engine use the number of fractions of the plan?
   /// Is false by default, but can be set in the dose engine constructor
   bool m_UsesNumberOfFractions = false;
+
+  /// Radiation modes the engine supports. Empty by default, \sa supportedRadiationModes
+  QStringList m_SupportedRadiationModes;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

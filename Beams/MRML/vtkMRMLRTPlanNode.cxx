@@ -26,6 +26,7 @@
 #include "vtkMRMLRTIonRangeShifterNode.h"
 
 // MRML includes
+#include <vtkMRMLI18N.h>
 #include <vtkMRMLModelNode.h>
 #include <vtkMRMLSubjectHierarchyNode.h>
 #include <vtkMRMLSubjectHierarchyConstants.h>
@@ -94,6 +95,7 @@ void vtkMRMLRTPlanNode::WriteXML(ostream& of, int nIndent)
   vtkMRMLWriteXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLWriteXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
   vtkMRMLWriteXMLBooleanMacro(IonPlanFlag, IonPlanFlag);
+  vtkMRMLWriteXMLStdStringMacro(RadiationMode, RadiationMode);
   vtkMRMLWriteXMLIntMacro(NumberOfFractions, NumberOfFractions);
   vtkMRMLWriteXMLEndMacro();
 }
@@ -114,6 +116,7 @@ void vtkMRMLRTPlanNode::ReadXMLAttributes(const char** atts)
   vtkMRMLReadXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLReadXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
   vtkMRMLReadXMLBooleanMacro(IonPlanFlag, IonPlanFlag);
+  vtkMRMLReadXMLStdStringMacro(RadiationMode, RadiationMode);
   vtkMRMLReadXMLIntMacro(NumberOfFractions, NumberOfFractions);
   vtkMRMLReadXMLEndMacro();
 }
@@ -142,6 +145,7 @@ void vtkMRMLRTPlanNode::Copy(vtkMRMLNode *anode)
   vtkMRMLCopyStringMacro(PlanOptimizerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
+  vtkMRMLCopyStdStringMacro(RadiationMode);
   vtkMRMLCopyIntMacro(NumberOfFractions);
   vtkMRMLCopyEndMacro();
 
@@ -184,6 +188,7 @@ void vtkMRMLRTPlanNode::CopyContent(vtkMRMLNode *anode, bool deepCopy/*=true*/)
   vtkMRMLCopyStringMacro(PlanOptimizerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
+  vtkMRMLCopyStdStringMacro(RadiationMode);
   vtkMRMLCopyIntMacro(NumberOfFractions);
   vtkMRMLCopyEndMacro();
 }
@@ -203,6 +208,7 @@ void vtkMRMLRTPlanNode::PrintSelf(ostream& os, vtkIndent indent)
   vtkMRMLPrintIntMacro(IsocenterSpecification);
   vtkMRMLPrintVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLPrintBooleanMacro(IonPlanFlag);
+  vtkMRMLPrintStdStringMacro(RadiationMode);
   vtkMRMLPrintIntMacro(NumberOfFractions);
 
   // Beams
@@ -1169,4 +1175,94 @@ void vtkMRMLRTPlanNode::SetInversePlanFlag(bool InversePlanFlag)
   // Invoke events
   this->Modified();
   this->InvokeEvent(vtkMRMLRTPlanNode::InversePlanFlagChanged, this);
+}
+
+//----------------------------------------------------------------------------
+void vtkMRMLRTPlanNode::SetIonPlanFlag(bool ionPlanFlag)
+{
+  if (this->IonPlanFlag != ionPlanFlag)
+  {
+    // Ion beams and conventional beams cannot be converted into one another
+    if (this->HasBeams())
+    {
+      vtkErrorMacro("SetIonPlanFlag: Cannot change between an ion and a non-ion plan while the plan has beams. "
+        "Remove the beams first.");
+      return;
+    }
+    this->IonPlanFlag = ionPlanFlag;
+    this->Modified();
+  }
+  // Keep the radiation mode consistent with the flag
+  if (vtkMRMLRTPlanNode::IsIonRadiationMode(this->RadiationMode) != ionPlanFlag)
+  {
+    this->SetRadiationMode(ionPlanFlag ? "protons" : "photons");
+  }
+}
+
+//----------------------------------------------------------------------------
+void vtkMRMLRTPlanNode::SetRadiationMode(const std::string& radiationMode)
+{
+  if (!vtkMRMLRTPlanNode::IsIonRadiationMode(radiationMode) && !vtkMRMLRTPlanNode::IsNonIonRadiationMode(radiationMode))
+  {
+    vtkErrorMacro("SetRadiationMode: Unknown radiation mode '" << radiationMode << "'. The radiation mode is not changed.");
+    return;
+  }
+  if (this->RadiationMode == radiationMode)
+  {
+    return;
+  }
+  if (vtkMRMLRTPlanNode::IsIonRadiationMode(radiationMode) != this->IonPlanFlag && this->HasBeams())
+  {
+    vtkErrorMacro("SetRadiationMode: Cannot change between an ion and a non-ion radiation mode while the plan has beams. "
+      "Remove the beams first.");
+    return;
+  }
+  this->RadiationMode = radiationMode;
+  this->Modified();
+  this->SetIonPlanFlag(vtkMRMLRTPlanNode::IsIonRadiationMode(radiationMode));
+}
+
+//----------------------------------------------------------------------------
+bool vtkMRMLRTPlanNode::HasBeams()
+{
+  vtkMRMLScene* scene = this->GetScene();
+  if (!scene || scene->IsImporting())
+  {
+    return false;
+  }
+  vtkMRMLSubjectHierarchyNode* shNode = vtkMRMLSubjectHierarchyNode::GetSubjectHierarchyNode(scene);
+  vtkIdType planShItemID = shNode ? shNode->GetItemByDataNode(this) : vtkMRMLSubjectHierarchyNode::INVALID_ITEM_ID;
+  if (planShItemID == vtkMRMLSubjectHierarchyNode::INVALID_ITEM_ID)
+  {
+    return false;
+  }
+  vtkNew<vtkCollection> beams;
+  shNode->GetDataNodesInBranch(planShItemID, beams, "vtkMRMLRTBeamNode");
+  return beams->GetNumberOfItems() > 0;
+}
+
+//----------------------------------------------------------------------------
+bool vtkMRMLRTPlanNode::IsIonRadiationMode(const std::string& radiationMode)
+{
+  return radiationMode == "protons" || radiationMode == "helium" || radiationMode == "carbon" || radiationMode == "oxygen";
+}
+
+//----------------------------------------------------------------------------
+bool vtkMRMLRTPlanNode::IsNonIonRadiationMode(const std::string& radiationMode)
+{
+  return radiationMode == "photons" || radiationMode == "electrons" || radiationMode == "positrons" || radiationMode == "neutrons";
+}
+
+//----------------------------------------------------------------------------
+std::string vtkMRMLRTPlanNode::GetRadiationModeDisplayName(const std::string& radiationMode)
+{
+  if (radiationMode == "photons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Photons"); }
+  if (radiationMode == "electrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Electrons"); }
+  if (radiationMode == "positrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Positrons"); }
+  if (radiationMode == "neutrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Neutrons"); }
+  if (radiationMode == "protons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Protons"); }
+  if (radiationMode == "helium") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Helium ions"); }
+  if (radiationMode == "carbon") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Carbon ions"); }
+  if (radiationMode == "oxygen") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Oxygen ions"); }
+  return radiationMode;
 }

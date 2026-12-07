@@ -26,29 +26,14 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.canDoIonPlan = True
     scriptedEngine.supportsBodySegment = True
     scriptedEngine.usesNumberOfFractions = True
+    # VHEE is not offered yet, as its beam type in SlicerRT (ion or conventional beam) is not decided
+    scriptedEngine.supportedRadiationModes = ["photons", "protons", "helium", "carbon", "oxygen"]
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
   #------------------------------------------------------------------------------
   def defineBeamParameters(self):
     self.scriptedEngine.addBeamParameterComboBox(
-    translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "radiationMode", translate("DoseEngines.pyRadPlanEngine", "radiation mode"), translate("DoseEngines.pyRadPlanEngine", "comment"),
-    [translate("DoseEngines.pyRadPlanEngine", "photons"), translate("DoseEngines.pyRadPlanEngine", "protons"), translate("DoseEngines.pyRadPlanEngine", "carbons")], 0)
-
-    self.scriptedEngine.addBeamParameterComboBox(
     translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "machine", translate("DoseEngines.pyRadPlanEngine", "machine"), translate("DoseEngines.pyRadPlanEngine", "comment"), [translate("DoseEngines.pyRadPlanEngine", "generic")], 0)
-
-  #------------------------------------------------------------------------------
-  def updateBeamParametersForIonPlan(self, isIonPlanActive):
-    if isIonPlanActive:
-      availableRadiationModes = [translate("DoseEngines.pyRadPlanEngine", "protons"), translate("DoseEngines.pyRadPlanEngine", "carbons")]
-      parameterLabel = translate("DoseEngines.pyRadPlanEngine", "radiation mode (ion)")
-    else:
-      availableRadiationModes = [translate("DoseEngines.pyRadPlanEngine", "photons"), translate("DoseEngines.pyRadPlanEngine", "protons"), translate("DoseEngines.pyRadPlanEngine", "carbons")]
-      parameterLabel = translate("DoseEngines.pyRadPlanEngine", "radiation mode")
-    
-    self.scriptedEngine.updateBeamParameterComboBox(
-    translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "radiationMode", parameterLabel,
-    translate("DoseEngines.pyRadPlanEngine", "comment"), availableRadiationModes, 0)
 
   #------------------------------------------------------------------------------
   def _runWithLog(self, calculation, beamNode, description):
