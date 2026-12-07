@@ -104,17 +104,9 @@ def preparePln(beamNode, ct, doseGridFromBeamNode=False):
   else:
     doseGrid = ct.grid.copy().resample(target_resolution=planNode.GetDoseGridSpacing())
 
-  # Get radiation mode from beamNode
-  if planNode.GetIonPlanFlag():
-    availableRadiationModes = ['protons', 'carbon']
-  else:
-    availableRadiationModes = ['photons', 'protons', 'carbon']
-  radiationMode = slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'radiationMode')
-
-
   # Create plan object from dictionary
   pln = {
-    "radiation_mode": availableRadiationModes[radiationMode],
+    "radiation_mode": planNode.GetRadiationMode(),
     "machine": ['Generic'][slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'machine')],
     "num_of_fractions": planNode.GetNumberOfFractions(),
     "prescribed_dose": planNode.GetRxDose() * planNode.GetNumberOfFractions(),
