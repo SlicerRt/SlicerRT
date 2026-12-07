@@ -25,6 +25,7 @@
 // SlicerRT includes
 #include "vtkMRMLRTPlanNode.h"
 #include "vtkMRMLRTBeamNode.h"
+#include "vtkMRMLRTIonBeamNode.h"
 #include "vtkMRMLRTIonRangeShifterNode.h"
 
 // MRML includes
@@ -87,6 +88,14 @@ void vtkSlicerBeamsModuleLogic::RegisterNodes()
   if (!scene->IsNodeClassRegistered("vtkMRMLRTBeamNode"))
   {
     scene->RegisterNodeClass(vtkSmartPointer<vtkMRMLRTBeamNode>::New());
+  }
+  if (!scene->IsNodeClassRegistered("vtkMRMLRTIonBeamNode"))
+  {
+    scene->RegisterNodeClass(vtkSmartPointer<vtkMRMLRTIonBeamNode>::New());
+  }
+  if (!scene->IsNodeClassRegistered("vtkMRMLRTIonRangeShifterNode"))
+  {
+    scene->RegisterNodeClass(vtkSmartPointer<vtkMRMLRTIonRangeShifterNode>::New());
   }
 }
 
