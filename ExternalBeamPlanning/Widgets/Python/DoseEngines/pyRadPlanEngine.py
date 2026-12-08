@@ -26,8 +26,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.canDoIonPlan = True
     scriptedEngine.supportsBodySegment = True
     scriptedEngine.usesNumberOfFractions = True
-    # VHEE is not offered yet, as its beam type in SlicerRT (ion or conventional beam) is not decided
-    scriptedEngine.supportedRadiationModes = ["photons", "protons", "helium", "carbon", "oxygen"]
+    scriptedEngine.supportedRadiationModes = ["photons", "protons", "helium", "carbon", "oxygen", "VHEE"]
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
 
   #------------------------------------------------------------------------------

@@ -1250,7 +1250,8 @@ bool vtkMRMLRTPlanNode::IsIonRadiationMode(const std::string& radiationMode)
 //----------------------------------------------------------------------------
 bool vtkMRMLRTPlanNode::IsNonIonRadiationMode(const std::string& radiationMode)
 {
-  return radiationMode == "photons" || radiationMode == "electrons" || radiationMode == "positrons" || radiationMode == "neutrons";
+  return radiationMode == "photons" || radiationMode == "electrons" || radiationMode == "VHEE"
+    || radiationMode == "positrons" || radiationMode == "neutrons";
 }
 
 //----------------------------------------------------------------------------
@@ -1258,6 +1259,7 @@ std::string vtkMRMLRTPlanNode::GetRadiationModeDisplayName(const std::string& ra
 {
   if (radiationMode == "photons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Photons"); }
   if (radiationMode == "electrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Electrons"); }
+  if (radiationMode == "VHEE") { return vtkMRMLTr("vtkMRMLRTPlanNode", "VHEE"); }
   if (radiationMode == "positrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Positrons"); }
   if (radiationMode == "neutrons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Neutrons"); }
   if (radiationMode == "protons") { return vtkMRMLTr("vtkMRMLRTPlanNode", "Protons"); }

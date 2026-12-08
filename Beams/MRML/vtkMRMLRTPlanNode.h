@@ -251,7 +251,8 @@ public:
   /// Get radiation mode of the plan
   std::string GetRadiationMode() { return this->RadiationMode; };
   /// Set radiation mode of the plan. It also sets the ion plan flag. Known modes are
-  /// "photons", "electrons", "positrons", "neutrons" (conventional beams) and "protons", "helium", "carbon", "oxygen" (ion beams).
+  /// "photons", "electrons", "VHEE" (very high energy electrons), "positrons", "neutrons" (conventional beams)
+  /// and "protons", "helium", "carbon", "oxygen" (ion beams).
   /// Unknown modes are rejected. New modes have to be added to IsIonRadiationMode or IsNonIonRadiationMode.
   void SetRadiationMode(const std::string& radiationMode);
 
