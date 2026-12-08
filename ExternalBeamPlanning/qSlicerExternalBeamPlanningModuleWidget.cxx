@@ -55,7 +55,6 @@
 #include "qSlicerMockPlanOptimizer.h"
 #if defined(EXTENSION_BUILDS_IPOPT)
 #include "qSlicerIpoptOptimizer.h"
-#include "IpLinearSolvers.h"
 #endif
 #include "qSlicerObjectiveLogic.h"
 #include "qSlicerObjectivePluginHandler.h"
@@ -78,15 +77,23 @@
 #include <ctkMessageBox.h>
 
 // Qt includes
+#include <QCheckBox>
 #include <QDebug>
+#include <QDoubleSpinBox>
+#include <QDoubleValidator>
 #include <QElapsedTimer>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QItemSelection>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMap>
 #include <QMessageBox>
 #include <QPointer>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStandardItemModel>
 #include <QDir>
 
@@ -106,6 +113,8 @@ public:
   vtkSlicerExternalBeamPlanningModuleLogic* logic() const;
   /// Disable the pyRadPlan dose engine and optimizer items if pyRadPlan is not installed
   void updatePyRadPlanComboBoxItems();
+  /// Show only the optimizer settings that apply to the values of the plan, e.g. of the selected solver
+  void updateOptimizerParameterVisibility(qSlicerAbstractPlanOptimizer* optimizer, vtkMRMLRTPlanNode* planNode);
 public:
   /// Using this flag prevents overriding the parameter set node contents when the
   ///   QMRMLCombobox selects the first instance of the specified node type when initializing
@@ -124,7 +133,14 @@ public:
   QPointer<qSlicerAbstractPlanOptimizer> RunningPlanOptimizer;
   /// Widgets disabled while a calculation is running, enabled again when it is finished
   QList<QPointer<QWidget>> WidgetsDisabledWhileRunning;
+  /// Name of the optimizer and its parameters shown in the optimizer settings
+  QStringList OptimizerSettingsParameterNames;
+  /// Widgets of the optimizer parameters by parameter name
+  QMap<QString, QWidget*> OptimizerParameterWidgets;
+  /// Optimizers whose parameters were updated \sa qSlicerAbstractPlanOptimizer::updateParameters
+  QStringList ParametersUpdatedOptimizerNames;
 
+  /// Whether a dose calculation or optimization is running
   bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer; }
 };
 
@@ -187,6 +203,30 @@ void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePyRadPlanComboBoxItem
     QStandardItem* item = model->item(index);
     item->setEnabled(this->PyRadPlanAvailable);
     item->setToolTip(toolTip);
+  }
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updateOptimizerParameterVisibility(
+  qSlicerAbstractPlanOptimizer* optimizer, vtkMRMLRTPlanNode* planNode)
+{
+  if (!optimizer)
+  {
+    return;
+  }
+  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : optimizer->parameters())
+  {
+    QWidget* widget = this->OptimizerParameterWidgets.value(parameter.name);
+    if (!widget)
+    {
+      continue;
+    }
+    bool visible = optimizer->isParameterVisible(planNode, parameter.name);
+    widget->setVisible(visible);
+    if (QWidget* label = this->formLayout_OptimizerSettings->labelForField(widget))
+    {
+      label->setVisible(visible);
+    }
   }
 }
 
@@ -492,69 +532,6 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->comboBox_PlanOptimizer, SIGNAL(currentTextChanged(const QString&)), this, SLOT(PlanOptimizerChanged(const QString&)));
   connect( d->pushButton_OptimizePlan, SIGNAL(clicked()), this, SLOT(optimizePlanClicked()));
 
-  // IPOPT Advanced Settings: always shown, but only accessible when the IPOPT optimizer is selected
-  // (never accessible if SlicerRT is built without IPOPT), see PlanOptimizerChanged
-#if defined(EXTENSION_BUILDS_IPOPT)
-  this->setIpoptAdvancedSettingsEnabled(false,
-    tr("IPOPT advanced settings are only used by the '%1' optimizer").arg(qSlicerIpoptOptimizer::NAME));
-
-  connect(d->spinBox_Ipopt_max_iter,               SIGNAL(valueChanged(int)),           this, SLOT(ipoptMaxIterChanged(int)));
-  connect(d->spinBox_Ipopt_max_resto_iter,         SIGNAL(valueChanged(int)),           this, SLOT(ipoptMaxRestoIterChanged(int)));
-  connect(d->doubleSpinBox_Ipopt_max_cpu_time,     SIGNAL(valueChanged(double)),        this, SLOT(ipoptMaxCpuTimeChanged(double)));
-  connect(d->lineEdit_Ipopt_tol,                   SIGNAL(editingFinished()),           this, SLOT(ipoptTolChanged()));
-  connect(d->lineEdit_Ipopt_acceptable_tol,        SIGNAL(editingFinished()),           this, SLOT(ipoptAcceptableTolChanged()));
-  connect(d->spinBox_Ipopt_acceptable_iter,        SIGNAL(valueChanged(int)),           this, SLOT(ipoptAcceptableIterChanged(int)));
-  connect(d->comboBox_Ipopt_mu_strategy,           SIGNAL(currentIndexChanged(int)),    this, SLOT(ipoptMuStrategyChanged(int)));
-  connect(d->comboBox_Ipopt_hessian_approximation, SIGNAL(currentIndexChanged(int)),    this, SLOT(ipoptHessianApproximationChanged(int)));
-  connect(d->spinBox_Ipopt_lbfgs_history,          SIGNAL(valueChanged(int)),           this, SLOT(ipoptLbfgsHistoryChanged(int)));
-  connect(d->spinBox_Ipopt_print_level,            SIGNAL(valueChanged(int)),           this, SLOT(ipoptPrintLevelChanged(int)));
-  connect(d->comboBox_Ipopt_linear_solver,         SIGNAL(currentTextChanged(QString)), this, SLOT(ipoptLinearSolverChanged(QString)));
-
-  {
-    // Query IPOPT at runtime for which solvers are actually available.
-    // buildinonly=0: include solvers loadable from shared libs (e.g. HSL).
-    // buildinonly=1: only solvers statically linked into the binary.
-    IpoptLinearSolver available = IpoptGetAvailableLinearSolvers(1);
-    QComboBox* cb = d->comboBox_Ipopt_linear_solver;
-    cb->blockSignals(true);
-    cb->clear();
-    if (available & IPOPTLINEARSOLVER_MUMPS)      cb->addItem("mumps");
-    if (available & IPOPTLINEARSOLVER_PARDISOMKL) cb->addItem("pardisomkl");
-    if (available & IPOPTLINEARSOLVER_PARDISO)    cb->addItem("pardiso");
-    if (available & IPOPTLINEARSOLVER_MA27)       cb->addItem("ma27");
-    if (available & IPOPTLINEARSOLVER_MA57)       cb->addItem("ma57");
-    if (available & IPOPTLINEARSOLVER_MA77)       cb->addItem("ma77");
-    if (available & IPOPTLINEARSOLVER_MA86)       cb->addItem("ma86");
-    if (available & IPOPTLINEARSOLVER_MA97)       cb->addItem("ma97");
-    if (available & IPOPTLINEARSOLVER_SPRAL)      cb->addItem("spral");
-    if (available & IPOPTLINEARSOLVER_WSMP)       cb->addItem("wsmp");
-    if (cb->count() == 0)                         cb->addItem("mumps"); // fallback
-    cb->blockSignals(false);
-  }
-
-  {
-    // Populate with translatable display text; the literal IPOPT option value is stored
-    // as item data and read back via currentData() in the slots below (see currentIndexChanged
-    // connections above), so the UI language cannot affect what gets passed to IPOPT.
-    QComboBox* muCb = d->comboBox_Ipopt_mu_strategy;
-    muCb->blockSignals(true);
-    muCb->clear();
-    muCb->addItem(tr("adaptive"), QString("adaptive"));
-    muCb->addItem(tr("monotone"), QString("monotone"));
-    muCb->blockSignals(false);
-
-    QComboBox* hessianCb = d->comboBox_Ipopt_hessian_approximation;
-    hessianCb->blockSignals(true);
-    hessianCb->clear();
-    hessianCb->addItem(tr("limited-memory"), QString("limited-memory"));
-    hessianCb->addItem(tr("exact"), QString("exact"));
-    hessianCb->blockSignals(false);
-  }
-#else
-  this->setIpoptAdvancedSettingsEnabled(false,
-    tr("IPOPT is not available: SlicerRT was built without IPOPT support (EXTENSION_BUILDS_IPOPT)"));
-#endif
-
   // Objective Table
   connect(d->pushButton_AddObjective, SIGNAL(clicked()), this, SLOT(addObjectiveClicked()));
   connect(d->pushButton_RemoveObjective, SIGNAL(clicked()), this, SLOT(removeObjectiveClicked()));
@@ -603,6 +580,8 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   if (!planNode)
   {
+    // Clear the optimizer settings of the previous plan
+    this->updateOptimizerSettings();
     return;
   }
 
@@ -1646,6 +1625,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
   // Apply engine selection (signals are blocked, plus if first index has been selected and it has
   // not been applied, then it needs to be done now)
   this->PlanOptimizerChanged(d->comboBox_PlanOptimizer->currentText());
+  this->updateOptimizerSettings();
 
   d->updatePyRadPlanComboBoxItems();
   d->comboBox_PlanOptimizer->blockSignals(false);
@@ -2137,13 +2117,17 @@ void qSlicerExternalBeamPlanningModuleWidget::PlanOptimizerChanged(const QString
   qDebug() << "Optimization engine selection changed to " << text;
   planNode->DisableModifiedEventOn();
   planNode->SetPlanOptimizerName(selectedEngine->name().toUtf8().constData());
+  // Only the settings of the selected optimizer are kept in the plan
+  for (qSlicerAbstractPlanOptimizer* optimizer : qSlicerPlanOptimizerPluginHandler::instance()->registeredPlanOptimizers())
+  {
+    if (optimizer != selectedEngine)
+    {
+      optimizer->removeParameters(planNode);
+    }
+  }
   planNode->DisableModifiedEventOff();
 
-#if defined(EXTENSION_BUILDS_IPOPT)
-  bool ipoptSelected = (text == qSlicerIpoptOptimizer::NAME);
-  this->setIpoptAdvancedSettingsEnabled(ipoptSelected, ipoptSelected ? QString()
-    : tr("IPOPT advanced settings are only used by the '%1' optimizer").arg(qSlicerIpoptOptimizer::NAME));
-#endif
+  this->updateOptimizerSettings();
 
   selectedEngine->setAvailableObjectives();
   d->ObjectivesTableWidget->deleteObjectivesTable();
@@ -2186,19 +2170,6 @@ void qSlicerExternalBeamPlanningModuleWidget::onOptimizerProgressInfoUpdated(QSt
     d->label_OptimizationStatus->setText(tr("Optimization in progress: ") + info);
   }
   QApplication::processEvents();
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::setIpoptAdvancedSettingsEnabled(bool enabled, const QString& disabledReason)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-
-  d->CollapsibleButton_IpoptAdvancedSettings->setEnabled(enabled);
-  d->CollapsibleButton_IpoptAdvancedSettings->setToolTip(enabled ? QString() : disabledReason);
-  if (!enabled)
-  {
-    d->CollapsibleButton_IpoptAdvancedSettings->setCollapsed(true);
-  }
 }
 
 //-----------------------------------------------------------------------------
@@ -2310,107 +2281,189 @@ void qSlicerExternalBeamPlanningModuleWidget::saveAvailableObjectives()
     qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName());
 }
 
-#if defined(EXTENSION_BUILDS_IPOPT)
 //-----------------------------------------------------------------------------
-// IPOPT Advanced Settings slot implementations
-//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateOptimizerSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
-namespace {
-  qSlicerIpoptOptimizer* getIpoptOptimizer()
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractPlanOptimizer* optimizer = (planNode && planNode->GetPlanOptimizerName())
+    ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
+  // Update the parameters once per session, e.g. options that are slow to get.
+  // Done when the optimizer is first shown, not at startup, so only users of an optimizer wait for it.
+  if (optimizer && !d->ParametersUpdatedOptimizerNames.contains(optimizer->name()))
   {
-    return qobject_cast<qSlicerIpoptOptimizer*>(
-      qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(qSlicerIpoptOptimizer::NAME));
+    d->ParametersUpdatedOptimizerNames << optimizer->name();
+    optimizer->updateParameters();
   }
+  QList<qSlicerAbstractPlanOptimizer::ParameterStruct> parameters = optimizer ? optimizer->parameters()
+    : QList<qSlicerAbstractPlanOptimizer::ParameterStruct>();
+  // Create the widgets when another optimizer is selected or its parameters changed
+  QStringList parameterNames = QStringList(optimizer ? optimizer->name() : QString());
+  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
+  {
+    parameterNames << parameter.name;
+  }
+  if (parameterNames != d->OptimizerSettingsParameterNames)
+  {
+    d->OptimizerSettingsParameterNames = parameterNames;
+
+    // Always shown, but disabled for optimizers without settings
+    d->CollapsibleButton_OptimizerSettings->setEnabled(!parameters.isEmpty());
+    if (parameters.isEmpty())
+    {
+      d->CollapsibleButton_OptimizerSettings->setCollapsed(true);
+    }
+
+    d->OptimizerParameterWidgets.clear();
+    while (d->formLayout_OptimizerSettings->rowCount() > 0)
+    {
+      d->formLayout_OptimizerSettings->removeRow(0);
+    }
+    for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
+    {
+      QWidget* widget = nullptr;
+      switch (parameter.type)
+      {
+        case qSlicerAbstractPlanOptimizer::SpinBoxParameter:
+          if (parameter.precision == 0)
+          {
+            QSpinBox* spinBox = new QSpinBox();
+            spinBox->setRange(qRound(parameter.minimumValue), qRound(parameter.maximumValue));
+            spinBox->setSingleStep(qMax(1, qRound(parameter.stepSize)));
+            connect(spinBox, SIGNAL(valueChanged(int)), this, SLOT(optimizerParameterChanged()));
+            widget = spinBox;
+          }
+          else
+          {
+            QDoubleSpinBox* spinBox = new QDoubleSpinBox();
+            spinBox->setDecimals(parameter.precision);
+            spinBox->setRange(parameter.minimumValue, parameter.maximumValue);
+            spinBox->setSingleStep(parameter.stepSize);
+            connect(spinBox, SIGNAL(valueChanged(double)), this, SLOT(optimizerParameterChanged()));
+            widget = spinBox;
+          }
+          break;
+        case qSlicerAbstractPlanOptimizer::NumberParameter:
+        case qSlicerAbstractPlanOptimizer::LineEditParameter:
+        {
+          QLineEdit* lineEdit = new QLineEdit();
+          if (parameter.type == qSlicerAbstractPlanOptimizer::NumberParameter)
+          {
+            QDoubleValidator* validator = new QDoubleValidator(lineEdit);
+            validator->setNotation(QDoubleValidator::ScientificNotation);
+            validator->setLocale(QLocale::c());
+            lineEdit->setValidator(validator);
+          }
+          connect(lineEdit, SIGNAL(editingFinished()), this, SLOT(optimizerParameterChanged()));
+          widget = lineEdit;
+          break;
+        }
+        case qSlicerAbstractPlanOptimizer::ComboBoxParameter:
+        {
+          QComboBox* comboBox = new QComboBox();
+          comboBox->addItems(parameter.options);
+          connect(comboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(optimizerParameterChanged()));
+          widget = comboBox;
+          break;
+        }
+        case qSlicerAbstractPlanOptimizer::CheckBoxParameter:
+        {
+          QCheckBox* checkBox = new QCheckBox();
+          connect(checkBox, SIGNAL(toggled(bool)), this, SLOT(optimizerParameterChanged()));
+          widget = checkBox;
+          break;
+        }
+      }
+      widget->setToolTip(parameter.tooltip);
+      QLabel* label = new QLabel(parameter.label);
+      label->setToolTip(parameter.tooltip);
+      d->formLayout_OptimizerSettings->addRow(label, widget);
+      d->OptimizerParameterWidgets[parameter.name] = widget;
+    }
+  }
+
+  // Without inverse planning the tooltip of the disabled optimization section is shown instead
+  bool noSettings = planNode && planNode->GetInversePlanFlag() && parameters.isEmpty();
+  d->CollapsibleButton_OptimizerSettings->setToolTip(noSettings ? tr("The selected optimizer has no settings") : QString());
+
+  // Store all parameters in the plan, then show its values
+  if (optimizer && planNode)
+  {
+    planNode->DisableModifiedEventOn();
+    optimizer->setMissingParametersToDefault(planNode);
+    planNode->DisableModifiedEventOff();
+  }
+  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
+  {
+    QWidget* widget = d->OptimizerParameterWidgets.value(parameter.name);
+    QString value = optimizer->parameter(planNode, parameter.name);
+    const QSignalBlocker blocker(widget);
+    if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
+    {
+      spinBox->setValue(value.toInt());
+    }
+    else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
+    {
+      doubleSpinBox->setValue(value.toDouble());
+    }
+    else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
+    {
+      lineEdit->setText(value);
+    }
+    else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
+    {
+      comboBox->setCurrentIndex(comboBox->findText(value));
+    }
+    else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
+    {
+      checkBox->setChecked(optimizer->booleanParameter(planNode, parameter.name));
+    }
+  }
+  d->updateOptimizerParameterVisibility(optimizer, planNode);
 }
 
 //-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_iter", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxRestoIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_resto_iter", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxCpuTimeChanged(double value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_cpu_time", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptTolChanged()
+void qSlicerExternalBeamPlanningModuleWidget::optimizerParameterChanged()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  bool ok;
-  double val = d->lineEdit_Ipopt_tol->text().toDouble(&ok);
-  if (ok)
-    if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-      opt->setOption("tol", val);
-}
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptAcceptableTolChanged()
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  bool ok;
-  double val = d->lineEdit_Ipopt_acceptable_tol->text().toDouble(&ok);
-  if (ok)
-    if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-      opt->setOption("acceptable_tol", val);
-}
+  QWidget* widget = qobject_cast<QWidget*>(this->sender());
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractPlanOptimizer* optimizer = (planNode && planNode->GetPlanOptimizerName())
+    ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
+  if (!widget || !optimizer)
+  {
+    return;
+  }
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptAcceptableIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("acceptable_iter", value);
-}
+  QString name = d->OptimizerParameterWidgets.key(widget);
+  QVariant value;
+  if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
+  {
+    value = spinBox->value();
+  }
+  else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
+  {
+    value = doubleSpinBox->value();
+  }
+  else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
+  {
+    value = lineEdit->text().trimmed();
+  }
+  else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
+  {
+    value = comboBox->currentText();
+  }
+  else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
+  {
+    value = checkBox->isChecked();
+  }
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMuStrategyChanged(int index)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  Q_UNUSED(index);
-  QString value = d->comboBox_Ipopt_mu_strategy->currentData().toString();
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("mu_strategy", value);
-}
+  planNode->DisableModifiedEventOn();
+  optimizer->setParameter(planNode, name, value);
+  planNode->DisableModifiedEventOff();
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptHessianApproximationChanged(int index)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  Q_UNUSED(index);
-  QString value = d->comboBox_Ipopt_hessian_approximation->currentData().toString();
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("hessian_approximation", value);
+  // Update which settings are shown, e.g. the solver specific ones when the solver changes
+  d->updateOptimizerParameterVisibility(optimizer, planNode);
 }
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptLbfgsHistoryChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("limited_memory_max_history", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptPrintLevelChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("print_level", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptLinearSolverChanged(const QString& value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("linear_solver", value);
-}
-#endif

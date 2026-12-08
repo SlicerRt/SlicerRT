@@ -75,6 +75,9 @@ public:
   /// Get the available objectives for the optimizer
   virtual void setAvailableObjectives();
 
+  /// Call updateParameters of the Python optimizer. Optional, nothing happens if it has none.
+  void updateParameters() override;
+
 // Optimization related functions (API functions to call from the subclass)
 protected:
   /// Optimize for a plan. Called by \sa CalculateOptimization that performs actions generic

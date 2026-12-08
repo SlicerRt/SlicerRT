@@ -52,6 +52,7 @@ public:
   enum {
     OptimizePlanUsingOptimizerMethod = 0,
     SetAvailableObjectivesMethod = 1,
+    UpdateParametersMethod = 2,
     };
 
   mutable qSlicerPythonCppAPI PythonCppAPI;
@@ -67,6 +68,7 @@ qSlicerScriptedPlanOptimizerPrivate::qSlicerScriptedPlanOptimizerPrivate()
 {
   this->PythonCppAPI.declareMethod(Self::OptimizePlanUsingOptimizerMethod, "optimizePlanUsingOptimizer");
   this->PythonCppAPI.declareMethod(Self::SetAvailableObjectivesMethod, "setAvailableObjectives");
+  this->PythonCppAPI.declareMethod(Self::UpdateParametersMethod, "updateParameters");
 }
 
 //-----------------------------------------------------------------------------
@@ -237,6 +239,14 @@ QString qSlicerScriptedPlanOptimizer::optimizePlanUsingOptimizer(vtkMRMLRTPlanNo
   }
 
   return PyUnicode_AsUTF8(result);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerScriptedPlanOptimizer::updateParameters()
+{
+  Q_D(qSlicerScriptedPlanOptimizer);
+  PyObject* result = d->PythonCppAPI.callMethod(d->UpdateParametersMethod);
+  Py_XDECREF(result);
 }
 
 //-----------------------------------------------------------------------------

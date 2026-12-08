@@ -192,6 +192,9 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
     }
   }
 
+  // Store all parameters in the plan, so the scene records the values used
+  this->setMissingParametersToDefault(planNode);
+
   // Optimize
   QString errorMessage = this->optimizePlanUsingOptimizer(planNode, objectives, resultOptimizationVolumeNode);
 
@@ -331,6 +334,311 @@ void qSlicerAbstractPlanOptimizer::addResultOptimizedDose(vtkMRMLScalarVolumeNod
       {
         compositeNode->SetForegroundOpacity(0.5);
       }
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------
+QList<qSlicerAbstractPlanOptimizer::ParameterStruct> qSlicerAbstractPlanOptimizer::parameters() const
+{
+  return this->m_Parameters;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameter(const ParameterStruct& parameter)
+{
+  for (int i = 0; i < this->m_Parameters.size(); ++i)
+  {
+    if (this->m_Parameters[i].name == parameter.name)
+    {
+      this->m_Parameters[i] = parameter;
+      return;
+    }
+  }
+  this->m_Parameters << parameter;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameterSpinBox(QString name, QString label, QString tooltip,
+  double minimumValue, double maximumValue, double defaultValue, double stepSize, int precision)
+{
+  ParameterStruct parameter;
+  parameter.name = name;
+  parameter.label = label;
+  parameter.tooltip = tooltip;
+  parameter.type = SpinBoxParameter;
+  parameter.minimumValue = minimumValue;
+  parameter.maximumValue = maximumValue;
+  parameter.stepSize = stepSize;
+  parameter.precision = precision;
+  parameter.defaultValue = (precision == 0 ? QVariant(qRound(defaultValue)) : QVariant(defaultValue));
+  this->addParameter(parameter);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameterNumber(QString name, QString label, QString tooltip, double defaultValue)
+{
+  ParameterStruct parameter;
+  parameter.name = name;
+  parameter.label = label;
+  parameter.tooltip = tooltip;
+  parameter.type = NumberParameter;
+  parameter.defaultValue = defaultValue;
+  this->addParameter(parameter);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameterComboBox(QString name, QString label, QString tooltip,
+  QStringList options, QString defaultOption)
+{
+  ParameterStruct parameter;
+  parameter.name = name;
+  parameter.label = label;
+  parameter.tooltip = tooltip;
+  parameter.type = ComboBoxParameter;
+  parameter.options = options;
+  parameter.defaultValue = defaultOption;
+  this->addParameter(parameter);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameterCheckBox(QString name, QString label, QString tooltip, bool defaultValue)
+{
+  ParameterStruct parameter;
+  parameter.name = name;
+  parameter.label = label;
+  parameter.tooltip = tooltip;
+  parameter.type = CheckBoxParameter;
+  parameter.defaultValue = defaultValue;
+  this->addParameter(parameter);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::addParameterLineEdit(QString name, QString label, QString tooltip, QString defaultValue)
+{
+  ParameterStruct parameter;
+  parameter.name = name;
+  parameter.label = label;
+  parameter.tooltip = tooltip;
+  parameter.type = LineEditParameter;
+  parameter.defaultValue = defaultValue;
+  this->addParameter(parameter);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::updateParameters()
+{
+}
+
+//-----------------------------------------------------------------------------
+qSlicerAbstractPlanOptimizer::ParameterStruct* qSlicerAbstractPlanOptimizer::findParameter(QString name)
+{
+  for (ParameterStruct& parameter : this->m_Parameters)
+  {
+    if (parameter.name == name)
+    {
+      return &parameter;
+    }
+  }
+  qWarning() << Q_FUNC_INFO << ": Unknown parameter" << name << "of plan optimizer" << this->name();
+  return nullptr;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::setParameterVisibility(QString name, QString controllingParameter, QStringList conditionValues)
+{
+  ParameterStruct* parameter = this->findParameter(name);
+  if (!parameter || !this->findParameter(controllingParameter))
+  {
+    return;
+  }
+  // Parameters depending on each other would hide each other endlessly
+  if (controllingParameter == name || this->visibilityDependsOn(controllingParameter, name))
+  {
+    qWarning() << Q_FUNC_INFO << ": Visibility of parameter" << name << "cannot depend on" << controllingParameter
+      << "of plan optimizer" << this->name() << ", as it would depend on itself";
+    return;
+  }
+  parameter->visibilityConditions[controllingParameter] = conditionValues;
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractPlanOptimizer::visibilityDependsOn(QString name, QString controllingParameter)
+{
+  ParameterStruct* parameter = this->findParameter(name);
+  if (!parameter)
+  {
+    return false;
+  }
+  for (const QString& conditionParameter : parameter->visibilityConditions.keys())
+  {
+    // Directly, or through a chain of conditions of the condition parameter
+    if (conditionParameter == controllingParameter || this->visibilityDependsOn(conditionParameter, controllingParameter))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::setParameterComboBoxOptions(QString name, QStringList options)
+{
+  ParameterStruct* parameter = this->findParameter(name);
+  if (!parameter)
+  {
+    return;
+  }
+  if (parameter->type != ComboBoxParameter)
+  {
+    qWarning() << Q_FUNC_INFO << ": Parameter" << name << "of plan optimizer" << this->name() << "is not a combo box";
+    return;
+  }
+  parameter->options = options;
+  // A default that is not among the options is replaced by the first option
+  if (!options.isEmpty() && !options.contains(parameter->defaultValue.toString()))
+  {
+    parameter->defaultValue = options.first();
+  }
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractPlanOptimizer::isParameterVisible(vtkMRMLRTPlanNode* planNode, QString name)
+{
+  ParameterStruct* parameter = this->findParameter(name);
+  if (!parameter)
+  {
+    return true;
+  }
+  // Hidden as soon as even one condition parameter is hidden itself, or its selected value
+  // is not one of its condition values
+  for (const QString& conditionParameter : parameter->visibilityConditions.keys())
+  {
+    QStringList conditionValues = parameter->visibilityConditions.value(conditionParameter);
+    QString currentValue = this->parameter(planNode, conditionParameter);
+    if (!conditionValues.contains(currentValue) || !this->isParameterVisible(planNode, conditionParameter))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+//-----------------------------------------------------------------------------
+QString qSlicerAbstractPlanOptimizer::parameterAttributeName(QString name)
+{
+  return this->name() + "." + name;
+}
+
+//-----------------------------------------------------------------------------
+QString qSlicerAbstractPlanOptimizer::parameter(vtkMRMLRTPlanNode* planNode, QString name)
+{
+  const char* value = planNode ? planNode->GetAttribute(this->parameterAttributeName(name).toUtf8().constData()) : nullptr;
+  if (value)
+  {
+    return QString::fromUtf8(value);
+  }
+  for (const ParameterStruct& parameter : this->m_Parameters)
+  {
+    if (parameter.name == name)
+    {
+      return parameter.defaultValue.toString();
+    }
+  }
+  qWarning() << Q_FUNC_INFO << ": Unknown parameter" << name << "of plan optimizer" << this->name();
+  return QString();
+}
+
+//-----------------------------------------------------------------------------
+QVariant qSlicerAbstractPlanOptimizer::parameterDefaultValue(QString name, QString invalidValue)
+{
+  QVariant defaultValue;
+  for (const ParameterStruct& parameter : this->m_Parameters)
+  {
+    if (parameter.name == name)
+    {
+      defaultValue = parameter.defaultValue;
+    }
+  }
+  qWarning() << Q_FUNC_INFO << ": Invalid value" << invalidValue << "of parameter" << name << "of plan optimizer"
+    << this->name() << ", the default value" << defaultValue.toString() << "is used";
+  return defaultValue;
+}
+
+//-----------------------------------------------------------------------------
+int qSlicerAbstractPlanOptimizer::integerParameter(vtkMRMLRTPlanNode* planNode, QString name)
+{
+  QString value = this->parameter(planNode, name);
+  bool ok = false;
+  int result = value.toInt(&ok);
+  return ok ? result : this->parameterDefaultValue(name, value).toInt();
+}
+
+//-----------------------------------------------------------------------------
+double qSlicerAbstractPlanOptimizer::doubleParameter(vtkMRMLRTPlanNode* planNode, QString name)
+{
+  QString value = this->parameter(planNode, name);
+  bool ok = false;
+  double result = value.toDouble(&ok);
+  return ok ? result : this->parameterDefaultValue(name, value).toDouble();
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractPlanOptimizer::booleanParameter(vtkMRMLRTPlanNode* planNode, QString name)
+{
+  QString value = this->parameter(planNode, name).trimmed();
+  if (value == "1" || value.compare("true", Qt::CaseInsensitive) == 0)
+  {
+    return true;
+  }
+  if (value == "0" || value.compare("false", Qt::CaseInsensitive) == 0)
+  {
+    return false;
+  }
+  return this->parameterDefaultValue(name, value).toBool();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::setParameter(vtkMRMLRTPlanNode* planNode, QString name, QVariant value)
+{
+  if (!planNode)
+  {
+    qCritical() << Q_FUNC_INFO << ": Invalid plan node";
+    return;
+  }
+  planNode->SetAttribute(this->parameterAttributeName(name).toUtf8().constData(), value.toString().toUtf8().constData());
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::setMissingParametersToDefault(vtkMRMLRTPlanNode* planNode)
+{
+  if (!planNode)
+  {
+    return;
+  }
+  for (const ParameterStruct& parameter : this->m_Parameters)
+  {
+    if (!planNode->GetAttribute(this->parameterAttributeName(parameter.name).toUtf8().constData()))
+    {
+      this->setParameter(planNode, parameter.name, parameter.defaultValue);
+    }
+  }
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::removeParameters(vtkMRMLRTPlanNode* planNode)
+{
+  if (!planNode)
+  {
+    return;
+  }
+  // Also parameters the optimizer does not define (anymore)
+  std::string prefix = this->parameterAttributeName(QString()).toStdString();
+  for (const std::string& attributeName : planNode->GetAttributeNames())
+  {
+    if (attributeName.compare(0, prefix.size(), prefix) == 0)
+    {
+      planNode->RemoveAttribute(attributeName.c_str());
     }
   }
 }

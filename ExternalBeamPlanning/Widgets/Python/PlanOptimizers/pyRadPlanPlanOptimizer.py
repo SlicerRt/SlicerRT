@@ -3,6 +3,7 @@ import numpy as np
 import logging
 from scipy.sparse import csc_matrix
 from PlanOptimizers import *
+from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, createComputeControl
 
 # Module logger, so messages can be forwarded to the optimization log
@@ -22,6 +23,111 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     AbstractScriptedPlanOptimizer.__init__(self, scriptedEngine)
     self._logHandler = None
     self._logIterations = False
+    self._defineParameters()
+
+  #------------------------------------------------------------------------------
+  def _defineParameters(self):
+    """
+    Settings shown in the module, with the defaults of pyRadPlan 0.9.
+    Importing pyRadPlan at startup is slow, so the problem and solver lists are filled from
+    pyRadPlan only when the settings are first shown (see updateParameters).
+    """
+
+    optimizer = self.scriptedPlanOptimizer
+    optimizer.addParameterComboBox("problem", _("Planning problem:"),
+      _("Planning problem optimized by pyRadPlan. nonlin_fluence optimizes the beamlet weights for the objectives."),
+      ["nonlin_fluence"], "nonlin_fluence")
+    optimizer.addParameterComboBox("solver", _("Solver:"),
+      _("Solver used by pyRadPlan. ipax and scipy are installed with pyRadPlan, ipopt needs the separately installed ipyopt package."),
+      ["ipopt", "ipax", "scipy"], "ipopt")
+    optimizer.addParameterSpinBox("max_iter", _("Max iterations:"),
+      _("Maximum number of solver iterations."),
+      1, 1000000, 500, 10, 0)
+    optimizer.addParameterSpinBox("max_time", _("Max time (s):"),
+      _("Maximum time of the optimization in seconds (CPU time for ipopt)."),
+      1, 86400, 3600, 60, 0)
+
+    # Solver specific settings
+    optimizer.addParameterComboBox("scipy_method", _("SciPy method:"),
+      _("Minimization method of the scipy solver."),
+      ["L-BFGS-B", "TNC", "SLSQP", "trust-constr", "Powell", "Nelder-Mead", "COBYLA", "COBYQA"], "L-BFGS-B")
+    optimizer.addParameterNumber("scipy_tol", _("SciPy tolerance:"),
+      _("Objective tolerance of the scipy solver (abs_obj_tol, passed to scipy.optimize.minimize as tol)."),
+      1e-5)
+    optimizer.addParameterNumber("ipopt_tol", _("IPOPT tolerance:"),
+      _("Convergence tolerance of the ipopt solver (tol). It stops when the error in the optimality conditions is below this value."),
+      1e-10)
+    optimizer.addParameterNumber("ipopt_acceptable_tol", _("IPOPT acceptable tolerance:"),
+      _("Acceptable convergence tolerance of the ipopt solver (abs_obj_tol, passed to ipopt as acceptable_tol)."),
+      1e-6)
+    optimizer.addParameterSpinBox("ipopt_acceptable_iter", _("IPOPT acceptable iterations:"),
+      _("Number of consecutive iterations that must meet the acceptable tolerance before the ipopt solver stops (acceptable_iter)."),
+      1, 1000, 5, 1, 0)
+    optimizer.addParameterComboBox("ipopt_mu_strategy", _("IPOPT mu strategy:"),
+      _("How the ipopt solver lowers its barrier parameter during the optimization (mu_strategy). \"adaptive\" adjusts it in every iteration, \"monotone\" lowers it step by step."),
+      ["adaptive", "monotone"], "adaptive")
+    # Only "limited-memory": pyRadPlan 0.9 gives ipopt no exact Hessian, so "exact" would silently fall
+    # back to "limited-memory". It may be added again once pyRadPlan provides one.
+    optimizer.addParameterComboBox("ipopt_hessian_approximation", _("IPOPT Hessian approximation:"),
+      _("Approximation of the second derivatives used by the ipopt solver (hessian_approximation). pyRadPlan provides no exact second derivatives, so only \"limited-memory\" is available."),
+      ["limited-memory"], "limited-memory")
+    optimizer.addParameterSpinBox("ipopt_limited_memory_max_history", _("IPOPT L-BFGS history size:"),
+      _("Number of past iterations the ipopt solver uses to approximate the second derivatives (limited_memory_max_history)."),
+      1, 100, 20, 1, 0)
+
+    # Show the solver specific settings only for the selected solver
+    for name in ("scipy_tol", "scipy_method"):
+      optimizer.setParameterVisibility(name, "solver", ["scipy"])
+    for name in ("ipopt_tol", "ipopt_acceptable_tol", "ipopt_acceptable_iter", "ipopt_mu_strategy",
+                 "ipopt_hessian_approximation", "ipopt_limited_memory_max_history"):
+      optimizer.setParameterVisibility(name, "solver", ["ipopt"])
+
+  #------------------------------------------------------------------------------
+  def updateParameters(self):
+    """
+    Fill the problem and solver lists from the installed pyRadPlan.
+    Called by the module when the settings are first shown.
+    """
+
+    try:
+      from pyRadPlan.optimization.problems import get_available_problems
+      from pyRadPlan.optimization.solvers import get_available_solvers
+    except ImportError:
+      return  # pyRadPlan is not installed, the module disables the optimizer
+
+    optimizer = self.scriptedPlanOptimizer
+    optimizer.setParameterComboBoxOptions("problem", list(get_available_problems()))
+    optimizer.setParameterComboBoxOptions("solver", list(get_available_solvers()))
+
+  #------------------------------------------------------------------------------
+  def _configureOptimization(self, planNode, pln):
+    """
+    Set the planning problem, the solver and its settings from the plan's optimizer settings.
+    """
+
+    optimizer = self.scriptedPlanOptimizer
+    pln.prop_opt["problem"] = optimizer.parameter(planNode, "problem")
+    solver = optimizer.parameter(planNode, "solver")
+    solverConfig = {
+      "name": solver,
+      "max_iter": optimizer.integerParameter(planNode, "max_iter"),
+      "max_time": optimizer.doubleParameter(planNode, "max_time"),
+    }
+    # ipax does not use abs_obj_tol
+    if solver == "scipy":
+      solverConfig["abs_obj_tol"] = optimizer.doubleParameter(planNode, "scipy_tol")
+      solverConfig["method"] = optimizer.parameter(planNode, "scipy_method")
+    elif solver == "ipopt":
+      solverConfig["abs_obj_tol"] = optimizer.doubleParameter(planNode, "ipopt_acceptable_tol")
+      solverConfig["options"] = {
+        "tol": optimizer.doubleParameter(planNode, "ipopt_tol"),
+        "acceptable_iter": optimizer.integerParameter(planNode, "ipopt_acceptable_iter"),
+        "mu_strategy": optimizer.parameter(planNode, "ipopt_mu_strategy"),
+        "hessian_approximation": optimizer.parameter(planNode, "ipopt_hessian_approximation"),
+        "limited_memory_max_history": optimizer.integerParameter(planNode, "ipopt_limited_memory_max_history"),
+      }
+    pln.prop_opt["solver"] = solverConfig
+    logger.info(f"Planning problem: {pln.prop_opt['problem']}, solver settings: {solverConfig}")
 
   #------------------------------------------------------------------------------
   def setAvailableObjectives(self):
@@ -96,7 +202,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
   @staticmethod
   def _checkSolver(pln):
     """
-    Log which solver pyRadPlan uses.
+    Log which solver pyRadPlan uses. Raises an error if it is not available.
     Returns True if the solver does not log its iterations itself.
     """
 
@@ -110,13 +216,10 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
     solverName = solverConfig.get("name")
     if solverName not in availableSolvers:
-      # pyRadPlan falls back to the first available solver
-      fallbackSolver = availableSolvers[0] if availableSolvers else None
-      logger.warning(f"Solver '{solverName}' is not available (available: {availableSolvers}). "
-                     f"pyRadPlan will use '{fallbackSolver}' instead.")
-      solverName = fallbackSolver
-    else:
-      logger.info(f"Using solver '{solverName}' (available: {availableSolvers})")
+      # pyRadPlan only falls back to another solver if none is set in the plan
+      raise ValueError(f"Solver '{solverName}' is not available (available: {availableSolvers}). "
+                       "Select another solver in the optimizer settings.")
+    logger.info(f"Using solver '{solverName}' (available: {availableSolvers})")
 
     # Only SciPy logs its iterations itself. IPOPT prints them to the console, which is not visible
     # in Slicer, and its output_mode "logging" is not used, as it can freeze Slicer on Windows.
@@ -303,6 +406,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     self.progressInfo("optimize fluence")
     logger.info("Starting fluence optimization")
 
+    self._configureOptimization(planNode, pln)
     self._logIterations = self._checkSolver(pln)
 
     # When stopping is requested, the solver returns its current fluence at the next iteration

@@ -24,7 +24,11 @@
 #include "qSlicerAbstractObjective.h"
 
 // Qt includes
+#include <QList>
+#include <QMap>
 #include <QObject>
+#include <QStringList>
+#include <QVariant>
 
 // VTK includes
 #include <vtkSmartPointer.h>
@@ -88,6 +92,41 @@ public:
     QMap<QString, QVariant> parameters;
     bool isConstraint = false;
   };
+
+  /// Widget types of optimizer parameters
+  enum ParameterType
+  {
+    SpinBoxParameter,
+    NumberParameter,
+    ComboBoxParameter,
+    CheckBoxParameter,
+    LineEditParameter
+  };
+
+  /// Optimizer parameter shown in the optimizer settings of the module \sa addParameterSpinBox
+  struct ParameterStruct
+  {
+    QString name;
+    QString label;
+    QString tooltip;
+    ParameterType type = LineEditParameter;
+    QVariant defaultValue;
+    double minimumValue = 0.0;
+    double maximumValue = 0.0;
+    double stepSize = 1.0;
+    int precision = 0;
+    QStringList options;
+    /// Controlling parameters and the values for which this parameter is shown.
+    /// Without entries, the parameter is always visible. \sa setParameterVisibility
+    QMap<QString, QStringList> visibilityConditions;
+  };
+
+  /// Get the parameters defined by the optimizer
+  QList<ParameterStruct> parameters() const;
+
+  /// Update the parameters before the module shows them, e.g. options that are expensive to
+  /// get at startup. Called once per session, when the optimizer settings are first shown.
+  virtual void updateParameters();
 
 signals:
   /// Short status text shown next to the Optimize button (e.g. current stage)
@@ -155,6 +194,65 @@ private:
   friend class qSlicerPlanOptimizerPluginHandler;
   friend class qSlicerPlanOptimizerLogic;
   friend class qSlicerExternalBeamPlanningModuleWidget;
+
+// Optimizer parameters. They are defined in the optimizer constructor (or __init__ in Python),
+// shown in the optimizer settings of the module and stored in the plan node as attributes,
+// so they are saved with the scene. All parameters are stored in the plan when the optimizer is
+// selected in the module and before each optimization, and those of other optimizers are removed
+// when the optimizer is changed in the module. The values are read in optimizePlanUsingOptimizer.
+public:
+  /// Add an integer (precision 0) or decimal parameter edited with a spin box
+  Q_INVOKABLE void addParameterSpinBox(QString name, QString label, QString tooltip,
+    double minimumValue, double maximumValue, double defaultValue, double stepSize, int precision);
+  /// Add a decimal parameter edited as text, e.g. tolerances in scientific notation (1e-10)
+  Q_INVOKABLE void addParameterNumber(QString name, QString label, QString tooltip, double defaultValue);
+  /// Add a parameter with a list of options. The value is the option text.
+  Q_INVOKABLE void addParameterComboBox(QString name, QString label, QString tooltip,
+    QStringList options, QString defaultOption);
+  /// Add a boolean parameter
+  Q_INVOKABLE void addParameterCheckBox(QString name, QString label, QString tooltip, bool defaultValue);
+  /// Add a text parameter
+  Q_INVOKABLE void addParameterLineEdit(QString name, QString label, QString tooltip, QString defaultValue);
+  /// Show a parameter only if the selected value of another parameter is one of the condition values.
+  Q_INVOKABLE void setParameterVisibility(QString name, QString controllingParameter, QStringList conditionValues);
+  /// Set the options of a combo box parameter. If the default option is not among them,
+  /// the first option becomes the default.
+  Q_INVOKABLE void setParameterComboBoxOptions(QString name, QStringList options);
+  /// Check if a parameter is shown for the values of a plan \sa setParameterVisibility
+  Q_INVOKABLE bool isParameterVisible(vtkMRMLRTPlanNode* planNode, QString name);
+
+  /// Get parameter value of a plan. Returns the default value if it is not set in the plan.
+  Q_INVOKABLE QString parameter(vtkMRMLRTPlanNode* planNode, QString name);
+  /// Get integer parameter value of a plan. Invalid values (e.g. typos) give a warning,
+  /// and the default value is used. \sa parameter
+  Q_INVOKABLE int integerParameter(vtkMRMLRTPlanNode* planNode, QString name);
+  /// Get decimal parameter value of a plan. Invalid values give a warning, and the default value is used.
+  Q_INVOKABLE double doubleParameter(vtkMRMLRTPlanNode* planNode, QString name);
+  /// Get boolean parameter value of a plan ("true"/"false" or 1/0). Invalid values give a warning,
+  /// and the default value is used.
+  Q_INVOKABLE bool booleanParameter(vtkMRMLRTPlanNode* planNode, QString name);
+  /// Set parameter value of a plan
+  Q_INVOKABLE void setParameter(vtkMRMLRTPlanNode* planNode, QString name, QVariant value);
+  /// Store the default value of each parameter that is not set in the plan. Set values are kept.
+  Q_INVOKABLE void setMissingParametersToDefault(vtkMRMLRTPlanNode* planNode);
+  /// Remove all parameters of this optimizer from the plan, e.g. when another optimizer is selected
+  Q_INVOKABLE void removeParameters(vtkMRMLRTPlanNode* planNode);
+
+  /// Get the plan node attribute name of a parameter (prefixed by the optimizer name)
+  QString parameterAttributeName(QString name);
+
+protected:
+  /// Add a parameter, replacing one with the same name
+  void addParameter(const ParameterStruct& parameter);
+  /// Get a defined parameter by name, nullptr (with a warning) if not found
+  ParameterStruct* findParameter(QString name);
+  /// Check if the visibility of a parameter depends on another one, directly or through others
+  bool visibilityDependsOn(QString name, QString controllingParameter);
+  /// Get the default value of a parameter whose stored value is invalid, with a warning
+  QVariant parameterDefaultValue(QString name, QString invalidValue);
+
+  /// Parameters defined by the optimizer
+  QList<ParameterStruct> m_Parameters;
 
 public:
   /// Add result optimized dose volume to plan

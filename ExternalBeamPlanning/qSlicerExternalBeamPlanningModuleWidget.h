@@ -132,36 +132,22 @@ protected slots:
   void onDoseEngineLogMessageAdded(QString message);
 
 protected:
-  /// Enable/disable IPOPT Advanced Settings
-  void setIpoptAdvancedSettingsEnabled(bool enabled, const QString& disabledReason);
-
   /// Disable the module GUI while a calculation is running, except the given widgets of the running section
   void lockWidgetsWhileRunning(QWidget* runningSection, const QList<QWidget*>& keptWidgets);
   /// Enable the widgets again that were disabled by \sa lockWidgetsWhileRunning
   void unlockWidgetsAfterRunning();
 
 protected slots:
-
-#if defined(EXTENSION_BUILDS_IPOPT)
-  // IPOPT Advanced Settings slots
-  void ipoptMaxIterChanged(int value);
-  void ipoptMaxRestoIterChanged(int value);
-  void ipoptMaxCpuTimeChanged(double value);
-  void ipoptTolChanged();
-  void ipoptAcceptableTolChanged();
-  void ipoptAcceptableIterChanged(int value);
-  void ipoptMuStrategyChanged(int index);
-  void ipoptHessianApproximationChanged(int index);
-  void ipoptLbfgsHistoryChanged(int value);
-  void ipoptPrintLevelChanged(int value);
-  void ipoptLinearSolverChanged(const QString& value);
-#endif
+  /// Store a changed optimizer parameter in the plan
+  void optimizerParameterChanged();
 
 protected:
   void setup() override;
   void enter() override;
   void onEnter();
 
+  /// Show the parameters of the plan's optimizer in the optimizer settings
+  void updateOptimizerSettings();
   /// Populate radiation mode combobox from the modes of the registered dose engines
   void updateRadiationModes();
 

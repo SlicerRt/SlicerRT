@@ -122,13 +122,9 @@ def preparePln(beamNode, ct, doseGridFromBeamNode=False):
     # Dose calculation settings
     "prop_dose_calc": {"dose_grid": doseGrid},
 
-    # Optimization settings
+    # Optimization settings, the solver is set by the optimizer
     "prop_opt": {},
   }
-
-  # Use scipy solver for protons
-  if pln["radiation_mode"] == "protons":
-    pln["prop_opt"] = {"solver": "scipy"}
 
   return create_pln(pln)
 
