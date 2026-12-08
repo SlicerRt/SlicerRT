@@ -78,7 +78,7 @@ protected slots:
   void isocenterCoordinatesChanged(double* isocenterCoordinates);
   void centerViewToIsocenterClicked();
 
-  void ionPlanFlagCheckboxStateChanged(int state);
+  void radiationModeChanged(int index);
   void inversePlanningCheckboxStateChanged(int state);
 
   /// Update isocenter controls from isocenter markups fiducial
@@ -87,10 +87,14 @@ protected slots:
   /// Enable dose calculation and optimization only if the plan has beams
   void updateCalculationButtonsState();
 
+  /// Enable the plan widgets that depend on the capabilities of the plan's dose engine
+  void updateDoseEngineDependentWidgets();
+
   /// Warn if the structure set does not seem to belong to the reference volume
   void updateSegmentationWarning();
 
   void rxDoseChanged(double);
+  void numberOfFractionsChanged(int);
   void doseEngineChanged(const QString &);
 
   // Output section
@@ -152,6 +156,9 @@ protected:
   void setup() override;
   void enter() override;
   void onEnter();
+
+  /// Populate radiation mode combobox from the modes of the registered dose engines
+  void updateRadiationModes();
 
   // Populate dose engines combobox from registered dose engines
   void updateDoseEngines();

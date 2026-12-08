@@ -422,7 +422,7 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->MRMLNodeComboBox_RtPlan, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(setPlanNode(vtkMRMLNode*)) );
 
   // Plan parameters section
-  connect(d->checkBox_IonPlanFlag, SIGNAL(stateChanged(int)), this, SLOT(ionPlanFlagCheckboxStateChanged(int)));
+  connect(d->comboBox_RadiationMode, SIGNAL(currentIndexChanged(int)), this, SLOT(radiationModeChanged(int)));
 
   connect( d->MRMLNodeComboBox_ReferenceVolume, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(referenceVolumeNodeChanged(vtkMRMLNode*)) );
   connect( d->MRMLNodeComboBox_PlanSegmentation, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(segmentationNodeChanged(vtkMRMLNode*)) );
@@ -440,6 +440,7 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
 
   connect( d->comboBox_DoseEngine, SIGNAL(currentTextChanged(const QString&)), this, SLOT(doseEngineChanged(const QString&)) );
   connect( d->doubleSpinBox_RxDose, SIGNAL(valueChanged(double)), this, SLOT(rxDoseChanged(double)) );
+  connect( d->spinBox_NumberOfFractions, SIGNAL(valueChanged(int)), this, SLOT(numberOfFractionsChanged(int)) );
 
   // Output section
   connect( d->MRMLNodeComboBox_DoseVolume, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(doseVolumeNodeChanged(vtkMRMLNode*)) );
@@ -574,10 +575,8 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
     return;
   }
 
-  // Plan parameters section. The check state is assigned rather than the boolean so that the state
-  // the checkbox reports to the outside world stays correct even when this runs while a click on it
-  // is still being handled, which happens whenever changing the flag modifies the plan
-  d->checkBox_IonPlanFlag->setCheckState(planNode->GetIonPlanFlag() ? Qt::Checked : Qt::Unchecked);
+  // Plan parameters section
+  this->updateRadiationModes();
 
   // None is enabled for the reference volume and segmentation comboboxes, and invalid selection
   // in plan node is set to GUI so that the user needs to select nodes that are then set to the beams.
@@ -625,7 +624,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   // Set prescription
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
+  d->spinBox_NumberOfFractions->setValue(planNode->GetNumberOfFractions());
 
+  this->updateDoseEngineDependentWidgets();
   this->updateCalculationButtonsState();
   this->updateSegmentationWarning();
 }
@@ -751,12 +752,6 @@ void qSlicerExternalBeamPlanningModuleWidget::setPlanNode(vtkMRMLNode* node)
 
   if (planNode)
   {
-    // for a newly created plan add ion plan flag manually
-    if (d->checkBox_IonPlanFlag->isChecked() && !planNode->GetIonPlanFlag())
-    {
-      planNode->SetIonPlanFlag(true);
-    }
-
     // Set inverse flag according to plan
     d->checkBox_InversePlanning->setChecked(planNode->GetInversePlanFlag());
 
@@ -976,6 +971,23 @@ void qSlicerExternalBeamPlanningModuleWidget::rxDoseChanged(double value)
 
   planNode->DisableModifiedEventOn();
   planNode->SetRxDose(value);
+  planNode->DisableModifiedEventOff();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::numberOfFractionsChanged(int value)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    qCritical() << Q_FUNC_INFO << ": Invalid RT plan node";
+    return;
+  }
+
+  planNode->DisableModifiedEventOn();
+  planNode->SetNumberOfFractions(value);
   planNode->DisableModifiedEventOff();
 }
 
@@ -1278,7 +1290,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateIsocenterPosition()
 }
 
 //------------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ionPlanFlagCheckboxStateChanged(int state)
+void qSlicerExternalBeamPlanningModuleWidget::radiationModeChanged(int index)
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
@@ -1289,59 +1301,121 @@ void qSlicerExternalBeamPlanningModuleWidget::ionPlanFlagCheckboxStateChanged(in
     return;
   }
 
-  // Only remove the beams if the ion plan flag is actually changing. This handler also runs when
-  // the checkbox is being silently synced to a plan's already-persisted flag (e.g. right after
-  // loading a plan from DICOM), in which case the existing beams must be left alone (see issue #333)
-  bool ionPlanFlagChanged = (planNode->GetIonPlanFlag() != static_cast<bool>(state));
-  if (ionPlanFlagChanged)
+  std::string radiationMode = d->comboBox_RadiationMode->itemData(index).toString().toStdString();
+  if (radiationMode.empty() || radiationMode == planNode->GetRadiationMode())
   {
-    // Deleting every beam in the plan is not something the user can undo, and the checkbox is easy
-    // to hit by accident, so ask for confirmation whenever there is anything to lose
+    return;
+  }
+
+  // Ion beams and conventional beams are different node types, so switching between ion and
+  // non-ion modes removes the beams. Switching e.g. from protons to carbon keeps them.
+  // A mode that is not known as ion or non-ion keeps the beam type
+  bool ionPlan = vtkMRMLRTPlanNode::IsIonRadiationMode(radiationMode);
+  if (ionPlan != planNode->GetIonPlanFlag())
+  {
+    // Deleting every beam in the plan is not something the user can undo, so ask for confirmation
     if (planNode->GetNumberOfBeams() > 0)
     {
-      QString message = tr("Ion beams and conventional beams are different types of object that cannot be "
-        "converted into one another, so changing this option deletes every beam currently in plan '%1'.\n\n"
-        "Do you want to continue?").arg(planNode->GetName());
+      QString message = tr("Ion beams and conventional beams are different types of objects that cannot be "
+        "converted into one another, so changing between an ion and a non-ion radiation mode deletes every "
+        "beam currently in plan '%1'.\n\nDo you want to continue?").arg(planNode->GetName());
       QMessageBox::StandardButton answer = QMessageBox::question(
         this, tr("Delete all beams in the plan?"), message,
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
       if (answer != QMessageBox::Yes)
       {
-        // Put the checkbox back the way it was without running this handler again. The check state
-        // has to be assigned rather than the boolean, because a checkbox only refreshes the state it
-        // reports to the outside world when it is not in the middle of handling a click. Assigning
-        // the boolean from here would leave it remembering the state the user just tried to set, and
-        // the next click would then look like no change at all and be silently swallowed
-        const QSignalBlocker blocker(d->checkBox_IonPlanFlag);
-        d->checkBox_IonPlanFlag->setCheckState(planNode->GetIonPlanFlag() ? Qt::Checked : Qt::Unchecked);
+        const QSignalBlocker blocker(d->comboBox_RadiationMode);
+        d->comboBox_RadiationMode->setCurrentIndex(
+          d->comboBox_RadiationMode->findData(QString::fromStdString(planNode->GetRadiationMode())));
         return;
       }
     }
-
-    // delete all beams
     planNode->RemoveAllBeams();
-  }
 
-  // update beam parameters for ion plan
-  qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
-    qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
-
-  for (qSlicerDoseEnginePluginHandler::DoseEngineListType::iterator engineIt = engines.begin();
-    engineIt != engines.end(); ++engineIt)
-  {
-    if ((*engineIt)->canDoIonPlan())
+    // Update beam parameters for ion plan
+    qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
+      qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
+    for (qSlicerAbstractDoseEngine* engine : engines)
     {
-      (*engineIt)->updateBeamParametersForIonPlan(state);
+      if (engine->canDoIonPlan())
+      {
+        engine->updateBeamParametersForIonPlan(ionPlan);
+      }
     }
   }
 
-  this->updateDoseEngines();
-
-  // set ion plan flag in plan
+  // Also sets the ion plan flag. The plan modification updates the dose engine list.
   //TODO: Throws error if any beam in the plan is not fully initialized (e.g., missing ScanSpotTableNode).
-  //      Calling SetIonPlanFlag(state) triggers beam visualization (CreateBeamPolyData), which fails if setup is incomplete.
-  //      Ensure all beams are fully configured before setting this flag to true.
-  planNode->SetIonPlanFlag(state);
+  //      Setting the ion plan flag (here through SetRadiationMode) triggers beam visualization (CreateBeamPolyData),
+  //      which fails if setup is incomplete. Ensure all beams are fully configured before setting this flag to true.
+  planNode->SetRadiationMode(radiationMode);
+}
+
+//------------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateRadiationModes()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+
+  // Modes of all registered dose engines and the plan's mode
+  QString planMode = QString::fromStdString(planNode->GetRadiationMode());
+  QStringList availableModes;
+  for (qSlicerAbstractDoseEngine* engine : qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines())
+  {
+    availableModes << engine->supportedRadiationModes();
+  }
+  availableModes << planMode;
+  availableModes.removeDuplicates();
+  // Photons and protons first, then other ion modes, then other non-ion modes.
+  // Within a group the engines' order is kept. Unknown modes are skipped.
+  static QStringList warnedUnknownModes;
+  QStringList nonIonModes, ionModes;
+  for (const QString& mode : availableModes)
+  {
+    if (vtkMRMLRTPlanNode::IsNonIonRadiationMode(mode.toStdString()))
+    {
+      nonIonModes << mode;
+    }
+    else if (vtkMRMLRTPlanNode::IsIonRadiationMode(mode.toStdString()))
+    {
+      ionModes << mode;
+    }
+    else if (!warnedUnknownModes.contains(mode))
+    {
+      qWarning() << Q_FUNC_INFO << ": Unknown radiation mode" << mode << "of a dose engine is not offered";
+      warnedUnknownModes << mode;
+    }
+  }
+  QStringList modes = ionModes + nonIonModes;
+  for (const QString& commonMode : { QString("protons"), QString("photons") })
+  {
+    if (modes.removeOne(commonMode))
+    {
+      modes.prepend(commonMode);
+    }
+  }
+
+  const QSignalBlocker blocker(d->comboBox_RadiationMode);
+  QStringList currentModes;
+  for (int i = 0; i < d->comboBox_RadiationMode->count(); ++i)
+  {
+    currentModes << d->comboBox_RadiationMode->itemData(i).toString();
+  }
+  if (currentModes.join(",") != modes.join(","))
+  {
+    d->comboBox_RadiationMode->clear();
+    for (const QString& mode : modes)
+    {
+      d->comboBox_RadiationMode->addItem(
+        QString::fromStdString(vtkMRMLRTPlanNode::GetRadiationModeDisplayName(mode.toStdString())), mode);
+    }
+  }
+  d->comboBox_RadiationMode->setCurrentIndex(d->comboBox_RadiationMode->findData(planMode));
 }
 
 //-----------------------------------------------------------------------------
@@ -1379,19 +1453,14 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
     return;
   }
 
-  //Check if Ion Plan is selected
-  bool ionPlan = d->checkBox_IonPlanFlag->isChecked();
+  QString radiationMode = QString::fromStdString(planNode->GetRadiationMode());
 
   //Check if Inverse Planning is selected
   bool inversePlanning = d->checkBox_InversePlanning->isChecked();
 
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's engine, as the plan may have changed even if the list did not
   qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
     qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
-  if (!ionPlan && !inversePlanning && engines.size() == d->comboBox_DoseEngine->count())
-  {
-    return;
-  }
 
   d->comboBox_DoseEngine->blockSignals(true);
   d->comboBox_DoseEngine->clear();
@@ -1399,8 +1468,8 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
   for (qSlicerDoseEnginePluginHandler::DoseEngineListType::iterator engineIt = engines.begin();
     engineIt != engines.end(); ++engineIt)
   {
-    // Check if ion plan or inverse planning is active and if yes skip engines that can't do it
-    if ((ionPlan && !(*engineIt)->canDoIonPlan()) || (inversePlanning && !(*engineIt)->isInverse()))
+    // Skip engines that don't support the plan's radiation mode or inverse planning if active
+    if (!(*engineIt)->supportedRadiationModes().contains(radiationMode) || (inversePlanning && !(*engineIt)->isInverse()))
     {
         continue;
     }
@@ -1453,16 +1522,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
     return;
   }
 
-  //Check if Inverse Planning is selected
-  bool inversePlanning = d->checkBox_InversePlanning->isChecked();
-
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's optimizer, as the plan may have changed even if the list did not
   qSlicerPlanOptimizerPluginHandler::PlanOptimizerListType engines =
     qSlicerPlanOptimizerPluginHandler::instance()->registeredPlanOptimizers();
-  if (!inversePlanning && engines.size() == d->comboBox_PlanOptimizer->count())
-  {
-    return;
-  }
 
   d->comboBox_PlanOptimizer->blockSignals(true);
   d->comboBox_PlanOptimizer->clear();
@@ -1536,7 +1598,29 @@ void qSlicerExternalBeamPlanningModuleWidget::doseEngineChanged(const QString &t
   planNode->SetDoseEngineName(selectedEngine->name().toUtf8().constData());
   planNode->DisableModifiedEventOff();
 
-  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(selectedEngine->supportsBodySegment());
+  this->updateDoseEngineDependentWidgets();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngineDependentWidgets()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractDoseEngine* engine = (planNode && planNode->GetDoseEngineName())
+    ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  if (!engine)
+  {
+    return;
+  }
+
+  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(engine->supportsBodySegment());
+
+  bool usesFractions = engine->usesNumberOfFractions();
+  d->label_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setToolTip(usesFractions ? tr("Number of fractions of the plan")
+    : tr("'%1' does not use the number of fractions").arg(engine->name()));
 }
 
 //-----------------------------------------------------------------------------

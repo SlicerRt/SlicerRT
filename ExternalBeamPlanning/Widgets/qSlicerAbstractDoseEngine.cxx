@@ -158,6 +158,30 @@ void qSlicerAbstractDoseEngine::setSupportsBodySegment(bool supportsBodySegment)
   qCritical() << Q_FUNC_INFO << ": Cannot set supportsBodySegment by method, only in constructor";
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::usesNumberOfFractions() const
+{
+  return this->m_UsesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set usesNumberOfFractions by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+QStringList qSlicerAbstractDoseEngine::supportedRadiationModes() const
+{
+  return this->m_SupportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set supportedRadiationModes by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {

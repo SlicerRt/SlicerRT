@@ -107,6 +107,11 @@ bool qSlicerDoseEnginePluginHandler::registerDoseEngine(qSlicerAbstractDoseEngin
       return false;
     }
   }
+  if (engineToRegister->supportedRadiationModes().isEmpty())
+  {
+    qWarning() << Q_FUNC_INFO << ": Dose engine" << engineToRegister->name()
+      << "declares no supported radiation modes, so it is not offered";
+  }
   // Add the engine to the list
   this->m_RegisteredDoseEngines << engineToRegister;
 

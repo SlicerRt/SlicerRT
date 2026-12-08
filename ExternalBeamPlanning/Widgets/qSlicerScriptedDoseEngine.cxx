@@ -217,6 +217,18 @@ void qSlicerScriptedDoseEngine::setSupportsBodySegment(bool supportsBodySegment)
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  this->m_UsesNumberOfFractions = usesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  this->m_SupportedRadiationModes = supportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedDoseEngine::calculateDoseUsingEngine(vtkMRMLRTBeamNode* beamNode, vtkMRMLScalarVolumeNode* resultDoseVolumeNode)
 {
   Q_D(const qSlicerScriptedDoseEngine);
