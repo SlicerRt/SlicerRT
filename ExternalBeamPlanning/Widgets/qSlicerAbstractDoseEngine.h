@@ -23,6 +23,7 @@
 
 // ExternalBeamPlanning includes
 #include "qSlicerExternalBeamPlanningModuleWidgetsExport.h"
+#include "qSlicerAbstractPlanParameterEngine.h"
 
 // Qt includes
 #include <QObject>
@@ -38,7 +39,7 @@ class qMRMLBeamParametersTabWidget;
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
 /// \brief Abstract dose calculation algorithm that can be used in the
 ///        External Beam Planning SlicerRT module as a base class for specific dose engine plugins
-class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public QObject
+class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public qSlicerAbstractPlanParameterEngine
 {
   Q_OBJECT
 
@@ -58,14 +59,14 @@ public:
   static double DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM;
 
 public:
-  typedef QObject Superclass;
+  typedef qSlicerAbstractPlanParameterEngine Superclass;
   /// Constructor
   explicit qSlicerAbstractDoseEngine(QObject* parent=nullptr);
   /// Destructor
   ~qSlicerAbstractDoseEngine() override;
 
   /// Get dose engine name
-  virtual QString name()const;
+  QString name()const override;
   /// Set the name of the dose engine
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);

@@ -95,7 +95,7 @@ qSlicerAbstractDoseEnginePrivate::qSlicerAbstractDoseEnginePrivate(qSlicerAbstra
 
 //----------------------------------------------------------------------------
 qSlicerAbstractDoseEngine::qSlicerAbstractDoseEngine(QObject* parent)
-  : Superclass(parent)
+  : Superclass("DoseEngine", parent)
   , m_Name(QString())
   , d_ptr( new qSlicerAbstractDoseEnginePrivate(*this) )
 {
@@ -286,6 +286,9 @@ QString qSlicerAbstractDoseEngine::calculateDose(vtkMRMLRTBeamNode* beamNode)
   std::string resultDoseNodeName = std::string(beamNode->GetName()) + "_Dose";
   resultDoseVolumeNode->SetName(resultDoseNodeName.c_str());
 
+  // Store all plan parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(parentPlanNode);
+
   // Calculate dose
   QString errorMessage = this->calculateDoseUsingEngine(beamNode, resultDoseVolumeNode);
   if (errorMessage.isEmpty())
@@ -361,6 +364,9 @@ QString qSlicerAbstractDoseEngine::calculateDoseInfluenceMatrix(vtkMRMLRTBeamNod
     
   // Remove past intermediate results for beam before calculating dose again
   this->removeIntermediateResults(beamNode);
+
+  // Store all plan parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(parentPlanNode);
 
   // Calculate dose
   QString errorMessage = this->calculateDoseInfluenceMatrixUsingEngine(beamNode);

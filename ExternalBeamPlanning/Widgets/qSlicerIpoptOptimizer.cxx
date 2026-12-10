@@ -343,32 +343,32 @@ qSlicerIpoptOptimizer::qSlicerIpoptOptimizer(QObject* parent)
   // Options shown in the optimizer settings of the module, with the defaults of the solver
   Q_D(qSlicerIpoptOptimizer);
   const Options defaults = d->options;
-  this->addParameterSpinBox("max_iter", tr("Max iterations:"), tr("Maximum number of iterations (max_iter)."),
+  this->addPlanParameterSpinBox("max_iter", tr("Max iterations:"), tr("Maximum number of iterations (max_iter)."),
     1, 1000000, defaults.max_iter, 100, 0);
-  this->addParameterSpinBox("max_cpu_time", tr("Max CPU time (s):"), tr("Maximum CPU time of the optimization (max_cpu_time)."),
+  this->addPlanParameterSpinBox("max_cpu_time", tr("Max CPU time (s):"), tr("Maximum CPU time of the optimization (max_cpu_time)."),
     1, 86400, defaults.max_cpu_time, 60, 0);
-  this->addParameterNumber("tol", tr("NLP tolerance:"),
+  this->addPlanParameterNumber("tol", tr("NLP tolerance:"),
     tr("Overall NLP convergence tolerance (tol). Enter in scientific notation, e.g. 1e-10."), defaults.tol);
-  this->addParameterNumber("acceptable_tol", tr("Acceptable tolerance:"),
+  this->addPlanParameterNumber("acceptable_tol", tr("Acceptable tolerance:"),
     tr("Relaxed convergence tolerance used with acceptable_iter (acceptable_tol). Enter in scientific notation, e.g. 1e-06. "
       "The default 1e10 disables this criterion, as in matRad."), defaults.acceptable_tol);
-  this->addParameterSpinBox("acceptable_iter", tr("Acceptable iterations:"),
+  this->addPlanParameterSpinBox("acceptable_iter", tr("Acceptable iterations:"),
     tr("Number of consecutive acceptable-tolerance iterations before declaring convergence (acceptable_iter)."),
     1, 1000, defaults.acceptable_iter, 1, 0);
-  this->addParameterComboBox("mu_strategy", tr("Mu strategy:"),
+  this->addPlanParameterComboBox("mu_strategy", tr("Mu strategy:"),
     tr("Barrier parameter update strategy: adaptive (recommended) or monotone (mu_strategy)."),
     QStringList({ "adaptive", "monotone" }), defaults.mu_strategy);
-  this->addParameterComboBox("hessian_approximation", tr("Hessian approximation:"),
+  this->addPlanParameterComboBox("hessian_approximation", tr("Hessian approximation:"),
     tr("Hessian approximation method: limited-memory L-BFGS (default) or exact second derivatives (hessian_approximation)."),
     QStringList({ "limited-memory", "exact" }), defaults.hessian_approximation);
-  this->addParameterSpinBox("limited_memory_max_history", tr("L-BFGS history size:"),
+  this->addPlanParameterSpinBox("limited_memory_max_history", tr("L-BFGS history size:"),
     tr("Number of past iterates kept in L-BFGS memory (limited_memory_max_history). "
       "Only used when hessian_approximation is limited-memory."),
     1, 100, defaults.limited_memory_max_history, 1, 0);
-  this->addParameterSpinBox("max_resto_iter", tr("Max restoration iterations:"),
+  this->addPlanParameterSpinBox("max_resto_iter", tr("Max restoration iterations:"),
     tr("Maximum number of iterations in the restoration phase (max_resto_iter)."),
     0, 1000000, defaults.max_resto_iter, 100, 0);
-  this->addParameterSpinBox("print_level", tr("Print level:"),
+  this->addPlanParameterSpinBox("print_level", tr("Print level:"),
     tr("IPOPT output verbosity: 0 = silent, 5 = default, 12 = maximum (print_level)."),
     0, 12, defaults.print_level, 1, 0);
 
@@ -389,7 +389,7 @@ qSlicerIpoptOptimizer::qSlicerIpoptOptimizer(QObject* parent)
   {
     linearSolvers.prepend(defaults.linear_solver);
   }
-  this->addParameterComboBox("linear_solver", tr("Linear solver:"),
+  this->addPlanParameterComboBox("linear_solver", tr("Linear solver:"),
     tr("Linear solver used for IPOPT interior-point steps (linear_solver). Available solvers depend on the build."),
     linearSolvers, defaults.linear_solver);
 }
@@ -1031,9 +1031,9 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
     return tr("No objectives defined");
 
   // Apply the options set in the optimizer settings of the plan
-  for (const ParameterStruct& parameter : this->m_Parameters)
+  for (const PlanParameterStruct& parameter : this->m_PlanParameters)
   {
-    this->setOption(parameter.name, this->parameter(planNode, parameter.name));
+    this->setOption(parameter.name, this->planParameter(planNode, parameter.name));
   }
 
   vtkMRMLScalarVolumeNode* refVol = planNode->GetReferenceVolumeNode();

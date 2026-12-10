@@ -2,6 +2,7 @@ import slicer
 import sitkUtils
 import numpy as np
 import logging
+import shutil
 import time
 from scipy.sparse import coo_matrix
 from DoseEngines import *
@@ -14,7 +15,7 @@ from Python.PyRadPlanUtils import (
   createComputeControl,
 )
 
-from slicer.i18n import translate
+from slicer.i18n import tr as _
 
 # Module logger, so messages can be forwarded to the dose calculation log
 logger = logging.getLogger(__name__)
@@ -36,11 +37,66 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.usesNumberOfFractions = True
     scriptedEngine.supportedRadiationModes = ["photons", "protons", "helium", "carbon", "oxygen", "VHEE"]
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
+    # Radiation mode the settings are defined for
+    self._radiationMode = None
 
   #------------------------------------------------------------------------------
-  def defineBeamParameters(self):
-    self.scriptedEngine.addBeamParameterComboBox(
-    translate("DoseEngines.pyRadPlanEngine", "pyRadPlan parameters"), "machine", translate("DoseEngines.pyRadPlanEngine", "machine"), translate("DoseEngines.pyRadPlanEngine", "comment"), [translate("DoseEngines.pyRadPlanEngine", "generic")], 0)
+  def updatePlanParameters(self, planNode):
+    """
+    Define the settings for the radiation mode of the plan, with the machines, dose calculation
+    algorithms and energies of the installed pyRadPlan. Called by the module each time it updates
+    the settings, and before each calculation (see preparePln). Returns True if the settings changed.
+    """
+
+    radiationMode = planNode.GetRadiationMode()
+    if radiationMode == self._radiationMode:
+      return False
+    try:
+      from pyRadPlan.machines import get_available_machines, load_from_name
+      from pyRadPlan.dose.engines import get_available_engines
+      from pyRadPlan.plan import Plan
+    except ImportError:
+      return False  # pyRadPlan is not installed, the module disables the dose engine
+
+    engine = self.scriptedEngine
+    engine.clearPlanParameterDefinitions()
+
+    machines = get_available_machines(radiationMode)[radiationMode]
+    # Default machine of pyRadPlan plans, or the first machine if the radiation mode doesn't have it
+    defaultMachine = Plan.model_fields["machine"].default
+    engine.addPlanParameterComboBox("machine", _("Machine:"),
+      _("Treatment machine with the base data of the radiation mode."),
+      machines, defaultMachine if defaultMachine in machines else next(iter(machines), ""))
+    # TOPAS only writes the simulation files, the dose would have to be simulated and read in separately.
+    # FRED is only available if its executable is installed.
+    algorithms = [name for name in get_available_engines(radiationMode)
+      if name != "TOPAS" and (name != "FRED" or shutil.which("fred"))]
+    engine.addPlanParameterComboBox("engine", _("Algorithm:"),
+      _("Dose calculation algorithm of pyRadPlan. SVDPB and HongPB are pencil beam algorithms. The Monte Carlo code FRED is available if it is installed (fred in the PATH)."),
+      algorithms, next(iter(algorithms), ""))
+
+    isIon = radiationMode not in ("photons", "VHEE")
+    engine.addPlanParameterSpinBox("bixel_width", _("Bixel width (mm):"),
+      _("Distance between neighboring spots perpendicular to the beam.") if isIon
+      else _("Width of the beamlets in the beam's eye view."),
+      1, 50, 5, 0.5, 1)
+
+    # Photons and VHEE use one energy per beam, ions an energy per spot from the target depth
+    if not isIon:
+      energies = sorted({float(energy) for machine in machines
+        for energy in np.atleast_1d(load_from_name(radiationMode, machine).energies)})
+      unit = "MV" if radiationMode == "photons" else "MeV"
+      engine.addPlanParameterComboBox("energy", _("Energy ({unit}):").format(unit=unit),
+        _("Beam energy. The options are the energies of all machines of the radiation mode."),
+        [f"{energy:g}" for energy in energies], "6" if radiationMode == "photons" else "200")
+    else:
+      engine.addPlanParameterSpinBox("longitudinal_spot_spacing", _("Longitudinal spot spacing (mm):"),
+        _("Distance between the Bragg peaks of neighboring energy layers along the beam."),
+        0.5, 50, 2, 0.5, 1)
+
+    # Set only once all settings are defined, so that a failure is retried on the next call
+    self._radiationMode = radiationMode
+    return True
 
   #------------------------------------------------------------------------------
   def _runWithLog(self, calculation, beamNode, description):

@@ -37,6 +37,9 @@ if(EXTENSION_BUILDS_IPOPT)
 endif()
 
 set(${KIT}_SRCS
+  # Plan parameters of dose engines and plan optimizers
+  qSlicerAbstractPlanParameterEngine.cxx
+  qSlicerAbstractPlanParameterEngine.h
   # Dose engines
   qSlicerAbstractDoseEngine.cxx
   qSlicerAbstractDoseEngine.h
@@ -112,6 +115,7 @@ set(${KIT}_UI_SRCS
 # Since the wrapper doesn't consider hierarchy of classes, we need to exclude
 # classes deriving from pure abstract class and remaining abstract pure
 set_source_files_properties(
+  qSlicerAbstractPlanParameterEngine.h
   qSlicerAbstractDoseEngine.h
   qSlicerAbstractPlanOptimizer.h
   qSlicerAbstractObjective.h
@@ -120,6 +124,7 @@ set_source_files_properties(
   )
 
 set(${KIT}_MOC_SRCS
+  qSlicerAbstractPlanParameterEngine.h
   qSlicerAbstractDoseEngine.h
   qSlicerDoseEnginePluginHandler.h
   qSlicerDoseEngineLogic.h

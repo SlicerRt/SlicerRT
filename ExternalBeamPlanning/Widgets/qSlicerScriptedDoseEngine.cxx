@@ -25,6 +25,7 @@
 
 // Beams includes
 #include "vtkMRMLRTBeamNode.h"
+#include "vtkMRMLRTPlanNode.h"
 
 // SlicerQt includes
 #include "qSlicerScriptedUtils_p.h"
@@ -57,7 +58,8 @@ public:
     DefineBeamParametersMethod = 0,
     CalculateDoseUsingEngineMethod,
     CalculateDoseInfluenceMatrixUsingEngineMethod,
-    UpdateBeamParametersForIonPlan
+    UpdateBeamParametersForIonPlan,
+    UpdatePlanParametersMethod
   };
 
   mutable qSlicerPythonCppAPI PythonCppAPI;
@@ -75,6 +77,7 @@ qSlicerScriptedDoseEnginePrivate::qSlicerScriptedDoseEnginePrivate()
   this->PythonCppAPI.declareMethod(Self::CalculateDoseUsingEngineMethod, "calculateDoseUsingEngine");
   this->PythonCppAPI.declareMethod(Self::CalculateDoseInfluenceMatrixUsingEngineMethod, "calculateDoseInfluenceMatrixUsingEngine");
   this->PythonCppAPI.declareMethod(Self::UpdateBeamParametersForIonPlan, "updateBeamParametersForIonPlan");
+  this->PythonCppAPI.declareMethod(Self::UpdatePlanParametersMethod, "updatePlanParameters");
 }
 
 //-----------------------------------------------------------------------------
@@ -302,4 +305,18 @@ void qSlicerScriptedDoseEngine::updateBeamParametersForIonPlan(bool isIonPlanAct
   PyObject* arguments = PyTuple_New(1);
   PyTuple_SET_ITEM(arguments, 0, PyBool_FromLong(isIonPlanActive));
   d->PythonCppAPI.callMethod(d->UpdateBeamParametersForIonPlan, arguments);
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerScriptedDoseEngine::updatePlanParameters(vtkMRMLRTPlanNode* planNode)
+{
+  Q_D(qSlicerScriptedDoseEngine);
+  PyObject* arguments = PyTuple_New(1);
+  PyTuple_SET_ITEM(arguments, 0, vtkPythonUtil::GetObjectFromPointer(planNode));
+  PyObject* result = d->PythonCppAPI.callMethod(d->UpdatePlanParametersMethod, arguments);
+  Py_DECREF(arguments);
+  // Changed only if True was returned. False also if the method is not implemented, or if it failed.
+  bool changed = result && PyObject_IsTrue(result) == 1;
+  Py_XDECREF(result);
+  return changed;
 }

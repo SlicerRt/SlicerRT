@@ -571,6 +571,51 @@
        </layout>
       </item>
       <item row="4" column="0" colspan="2">
+       <widget class="ctkCollapsibleButton" name="CollapsibleButton_DoseEngineSettings" native="true">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="text" stdset="0">
+         <string>Dose engine settings</string>
+        </property>
+        <property name="collapsed" stdset="0">
+         <bool>true</bool>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayout_DoseEngineSettings">
+         <property name="leftMargin">
+          <number>4</number>
+         </property>
+         <property name="topMargin">
+          <number>4</number>
+         </property>
+         <property name="rightMargin">
+          <number>4</number>
+         </property>
+         <property name="bottomMargin">
+          <number>4</number>
+         </property>
+         <item>
+          <widget class="QWidget" name="widget_DoseEngineSettings" native="true">
+           <layout class="QFormLayout" name="formLayout_DoseEngineSettings">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+           </layout>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout_5" stretch="0,0,0,0">
         <property name="sizeConstraint">
          <enum>QLayout::SizeConstraint::SetFixedSize</enum>
@@ -637,7 +682,7 @@
         </item>
        </layout>
       </item>
-      <item row="5" column="0" colspan="2">
+      <item row="6" column="0" colspan="2">
        <widget class="ctkCollapsibleButton" name="CollapsibleButton_DoseCalculationLog">
         <property name="text">
          <string>Log</string>

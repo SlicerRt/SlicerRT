@@ -52,7 +52,7 @@ public:
   enum {
     OptimizePlanUsingOptimizerMethod = 0,
     SetAvailableObjectivesMethod = 1,
-    UpdateParametersMethod = 2,
+    UpdatePlanParametersMethod = 2,
     };
 
   mutable qSlicerPythonCppAPI PythonCppAPI;
@@ -68,7 +68,7 @@ qSlicerScriptedPlanOptimizerPrivate::qSlicerScriptedPlanOptimizerPrivate()
 {
   this->PythonCppAPI.declareMethod(Self::OptimizePlanUsingOptimizerMethod, "optimizePlanUsingOptimizer");
   this->PythonCppAPI.declareMethod(Self::SetAvailableObjectivesMethod, "setAvailableObjectives");
-  this->PythonCppAPI.declareMethod(Self::UpdateParametersMethod, "updateParameters");
+  this->PythonCppAPI.declareMethod(Self::UpdatePlanParametersMethod, "updatePlanParameters");
 }
 
 //-----------------------------------------------------------------------------
@@ -242,11 +242,17 @@ QString qSlicerScriptedPlanOptimizer::optimizePlanUsingOptimizer(vtkMRMLRTPlanNo
 }
 
 //-----------------------------------------------------------------------------
-void qSlicerScriptedPlanOptimizer::updateParameters()
+bool qSlicerScriptedPlanOptimizer::updatePlanParameters(vtkMRMLRTPlanNode* planNode)
 {
   Q_D(qSlicerScriptedPlanOptimizer);
-  PyObject* result = d->PythonCppAPI.callMethod(d->UpdateParametersMethod);
+  PyObject* arguments = PyTuple_New(1);
+  PyTuple_SET_ITEM(arguments, 0, vtkPythonUtil::GetObjectFromPointer(planNode));
+  PyObject* result = d->PythonCppAPI.callMethod(d->UpdatePlanParametersMethod, arguments);
+  Py_DECREF(arguments);
+  // Changed only if True was returned. False also if the method is not implemented, or if it failed.
+  bool changed = result && PyObject_IsTrue(result) == 1;
   Py_XDECREF(result);
+  return changed;
 }
 
 //-----------------------------------------------------------------------------

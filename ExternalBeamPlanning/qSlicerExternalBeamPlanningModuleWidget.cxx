@@ -113,8 +113,24 @@ public:
   vtkSlicerExternalBeamPlanningModuleLogic* logic() const;
   /// Disable the pyRadPlan dose engine and optimizer items if pyRadPlan is not installed
   void updatePyRadPlanComboBoxItems();
-  /// Show only the optimizer settings that apply to the values of the plan, e.g. of the selected solver
-  void updateOptimizerParameterVisibility(qSlicerAbstractPlanOptimizer* optimizer, vtkMRMLRTPlanNode* planNode);
+
+  /// Settings section generated from the plan parameters of an engine (dose engine or optimizer)
+  struct PlanSettingsSection
+  {
+    ctkCollapsibleButton* CollapsibleButton = nullptr;
+    QFormLayout* FormLayout = nullptr;
+    /// Name of the engine and its parameters shown in the section
+    QStringList ParameterNames;
+    /// Widgets of the parameters by parameter name
+    QMap<QString, QWidget*> ParameterWidgets;
+  };
+  /// Show the plan parameters of an engine in a settings section, with the values of the plan.
+  /// The tooltip is shown on the section if the engine has no parameters.
+  void updatePlanSettingsSection(PlanSettingsSection& section, qSlicerAbstractPlanParameterEngine* engine,
+    vtkMRMLRTPlanNode* planNode, QString noSettingsToolTip);
+  /// Show only the settings that apply to the values of the plan, e.g. of the selected solver
+  void updatePlanParameterVisibility(PlanSettingsSection& section, qSlicerAbstractPlanParameterEngine* engine,
+    vtkMRMLRTPlanNode* planNode);
 public:
   /// Using this flag prevents overriding the parameter set node contents when the
   ///   QMRMLCombobox selects the first instance of the specified node type when initializing
@@ -133,12 +149,10 @@ public:
   QPointer<qSlicerAbstractPlanOptimizer> RunningPlanOptimizer;
   /// Widgets disabled while a calculation is running, enabled again when it is finished
   QList<QPointer<QWidget>> WidgetsDisabledWhileRunning;
-  /// Name of the optimizer and its parameters shown in the optimizer settings
-  QStringList OptimizerSettingsParameterNames;
-  /// Widgets of the optimizer parameters by parameter name
-  QMap<QString, QWidget*> OptimizerParameterWidgets;
-  /// Optimizers whose parameters were updated \sa qSlicerAbstractPlanOptimizer::updateParameters
-  QStringList ParametersUpdatedOptimizerNames;
+  /// Settings of the plan's dose engine
+  PlanSettingsSection DoseEngineSettings;
+  /// Settings of the plan's optimizer
+  PlanSettingsSection OptimizerSettings;
 
   /// Whether a dose calculation or optimization is running
   bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer; }
@@ -207,23 +221,157 @@ void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePyRadPlanComboBoxItem
 }
 
 //-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidgetPrivate::updateOptimizerParameterVisibility(
-  qSlicerAbstractPlanOptimizer* optimizer, vtkMRMLRTPlanNode* planNode)
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePlanSettingsSection(PlanSettingsSection& section,
+  qSlicerAbstractPlanParameterEngine* engine, vtkMRMLRTPlanNode* planNode, QString noSettingsToolTip)
 {
-  if (!optimizer)
+  Q_Q(qSlicerExternalBeamPlanningModuleWidget);
+
+  // Let the engine update its parameters for the plan, e.g. options that depend on the radiation mode.
+  // Done when the settings are shown, not at startup, so only users of an engine wait for slow options.
+  bool parametersUpdated = engine && planNode && engine->updatePlanParameters(planNode);
+  QList<qSlicerAbstractPlanParameterEngine::PlanParameterStruct> parameters = engine ? engine->planParameters()
+    : QList<qSlicerAbstractPlanParameterEngine::PlanParameterStruct>();
+  // Create the widgets when another engine is selected or its parameters were updated
+  QStringList parameterNames = QStringList(engine ? engine->name() : QString());
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+  {
+    parameterNames << parameter.name;
+  }
+  if (parameterNames != section.ParameterNames || parametersUpdated)
+  {
+    section.ParameterNames = parameterNames;
+
+    // Always shown, but disabled for engines without settings
+    section.CollapsibleButton->setEnabled(!parameters.isEmpty());
+    if (parameters.isEmpty())
+    {
+      section.CollapsibleButton->setCollapsed(true);
+    }
+
+    section.ParameterWidgets.clear();
+    while (section.FormLayout->rowCount() > 0)
+    {
+      section.FormLayout->removeRow(0);
+    }
+    for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+    {
+      QWidget* widget = nullptr;
+      switch (parameter.type)
+      {
+        case qSlicerAbstractPlanParameterEngine::SpinBoxParameter:
+          if (parameter.precision == 0)
+          {
+            QSpinBox* spinBox = new QSpinBox();
+            spinBox->setRange(qRound(parameter.minimumValue), qRound(parameter.maximumValue));
+            spinBox->setSingleStep(qMax(1, qRound(parameter.stepSize)));
+            QObject::connect(spinBox, SIGNAL(valueChanged(int)), q, SLOT(planParameterChanged()));
+            widget = spinBox;
+          }
+          else
+          {
+            QDoubleSpinBox* spinBox = new QDoubleSpinBox();
+            spinBox->setDecimals(parameter.precision);
+            spinBox->setRange(parameter.minimumValue, parameter.maximumValue);
+            spinBox->setSingleStep(parameter.stepSize);
+            QObject::connect(spinBox, SIGNAL(valueChanged(double)), q, SLOT(planParameterChanged()));
+            widget = spinBox;
+          }
+          break;
+        case qSlicerAbstractPlanParameterEngine::NumberParameter:
+        case qSlicerAbstractPlanParameterEngine::LineEditParameter:
+        {
+          QLineEdit* lineEdit = new QLineEdit();
+          if (parameter.type == qSlicerAbstractPlanParameterEngine::NumberParameter)
+          {
+            QDoubleValidator* validator = new QDoubleValidator(lineEdit);
+            validator->setNotation(QDoubleValidator::ScientificNotation);
+            validator->setLocale(QLocale::c());
+            lineEdit->setValidator(validator);
+          }
+          QObject::connect(lineEdit, SIGNAL(editingFinished()), q, SLOT(planParameterChanged()));
+          widget = lineEdit;
+          break;
+        }
+        case qSlicerAbstractPlanParameterEngine::ComboBoxParameter:
+        {
+          QComboBox* comboBox = new QComboBox();
+          comboBox->addItems(parameter.options);
+          QObject::connect(comboBox, SIGNAL(currentIndexChanged(int)), q, SLOT(planParameterChanged()));
+          widget = comboBox;
+          break;
+        }
+        case qSlicerAbstractPlanParameterEngine::CheckBoxParameter:
+        {
+          QCheckBox* checkBox = new QCheckBox();
+          QObject::connect(checkBox, SIGNAL(toggled(bool)), q, SLOT(planParameterChanged()));
+          widget = checkBox;
+          break;
+        }
+      }
+      widget->setToolTip(parameter.tooltip);
+      QLabel* label = new QLabel(parameter.label);
+      label->setToolTip(parameter.tooltip);
+      section.FormLayout->addRow(label, widget);
+      section.ParameterWidgets[parameter.name] = widget;
+    }
+  }
+
+  section.CollapsibleButton->setToolTip(parameters.isEmpty() ? noSettingsToolTip : QString());
+
+  // Store all parameters in the plan, then show its values
+  if (engine && planNode)
+  {
+    planNode->DisableModifiedEventOn();
+    engine->setMissingPlanParametersToDefault(planNode);
+    planNode->DisableModifiedEventOff();
+  }
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+  {
+    QWidget* widget = section.ParameterWidgets.value(parameter.name);
+    QString value = engine->planParameter(planNode, parameter.name);
+    const QSignalBlocker blocker(widget);
+    if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
+    {
+      spinBox->setValue(value.toInt());
+    }
+    else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
+    {
+      doubleSpinBox->setValue(value.toDouble());
+    }
+    else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
+    {
+      lineEdit->setText(value);
+    }
+    else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
+    {
+      comboBox->setCurrentIndex(comboBox->findText(value));
+    }
+    else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
+    {
+      checkBox->setChecked(engine->booleanPlanParameter(planNode, parameter.name));
+    }
+  }
+  this->updatePlanParameterVisibility(section, engine, planNode);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePlanParameterVisibility(PlanSettingsSection& section,
+  qSlicerAbstractPlanParameterEngine* engine, vtkMRMLRTPlanNode* planNode)
+{
+  if (!engine)
   {
     return;
   }
-  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : optimizer->parameters())
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : engine->planParameters())
   {
-    QWidget* widget = this->OptimizerParameterWidgets.value(parameter.name);
+    QWidget* widget = section.ParameterWidgets.value(parameter.name);
     if (!widget)
     {
       continue;
     }
-    bool visible = optimizer->isParameterVisible(planNode, parameter.name);
+    bool visible = engine->isPlanParameterVisible(planNode, parameter.name);
     widget->setVisible(visible);
-    if (QWidget* label = this->formLayout_OptimizerSettings->labelForField(widget))
+    if (QWidget* label = section.FormLayout->labelForField(widget))
     {
       label->setVisible(visible);
     }
@@ -451,6 +599,11 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   d->setupUi(this);
   this->Superclass::setup();
 
+  d->DoseEngineSettings.CollapsibleButton = d->CollapsibleButton_DoseEngineSettings;
+  d->DoseEngineSettings.FormLayout = d->formLayout_DoseEngineSettings;
+  d->OptimizerSettings.CollapsibleButton = d->CollapsibleButton_OptimizerSettings;
+  d->OptimizerSettings.FormLayout = d->formLayout_OptimizerSettings;
+
   d->label_SegmentationWarning->setVisible(false);
 
   // Check for matlab dose calculation module //TODO: Re-enable when matlab dose adaptor is created
@@ -580,7 +733,8 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   if (!planNode)
   {
-    // Clear the optimizer settings of the previous plan
+    // Clear the settings of the previous plan
+    this->updateDoseEngineSettings();
     this->updateOptimizerSettings();
     return;
   }
@@ -637,6 +791,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
   d->spinBox_NumberOfFractions->setValue(planNode->GetNumberOfFractions());
 
   this->updateDoseEngineDependentWidgets();
+  this->updateDoseEngineSettings();
   this->updateCalculationButtonsState();
   this->updateSegmentationWarning();
 }
@@ -1663,6 +1818,7 @@ void qSlicerExternalBeamPlanningModuleWidget::doseEngineChanged(const QString &t
   planNode->DisableModifiedEventOff();
 
   this->updateDoseEngineDependentWidgets();
+  this->updateDoseEngineSettings();
 }
 
 //-----------------------------------------------------------------------------
@@ -2117,14 +2273,6 @@ void qSlicerExternalBeamPlanningModuleWidget::PlanOptimizerChanged(const QString
   qDebug() << "Optimization engine selection changed to " << text;
   planNode->DisableModifiedEventOn();
   planNode->SetPlanOptimizerName(selectedEngine->name().toUtf8().constData());
-  // Only the settings of the selected optimizer are kept in the plan
-  for (qSlicerAbstractPlanOptimizer* optimizer : qSlicerPlanOptimizerPluginHandler::instance()->registeredPlanOptimizers())
-  {
-    if (optimizer != selectedEngine)
-    {
-      optimizer->removeParameters(planNode);
-    }
-  }
   planNode->DisableModifiedEventOff();
 
   this->updateOptimizerSettings();
@@ -2282,6 +2430,18 @@ void qSlicerExternalBeamPlanningModuleWidget::saveAvailableObjectives()
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngineSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractDoseEngine* engine = (planNode && planNode->GetDoseEngineName())
+    ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  QString noSettingsToolTip = planNode ? tr("The selected dose engine has no settings") : QString();
+  d->updatePlanSettingsSection(d->DoseEngineSettings, engine, planNode, noSettingsToolTip);
+}
+
+//-----------------------------------------------------------------------------
 void qSlicerExternalBeamPlanningModuleWidget::updateOptimizerSettings()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
@@ -2289,155 +2449,43 @@ void qSlicerExternalBeamPlanningModuleWidget::updateOptimizerSettings()
   vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
   qSlicerAbstractPlanOptimizer* optimizer = (planNode && planNode->GetPlanOptimizerName())
     ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
-  // Update the parameters once per session, e.g. options that are slow to get.
-  // Done when the optimizer is first shown, not at startup, so only users of an optimizer wait for it.
-  if (optimizer && !d->ParametersUpdatedOptimizerNames.contains(optimizer->name()))
-  {
-    d->ParametersUpdatedOptimizerNames << optimizer->name();
-    optimizer->updateParameters();
-  }
-  QList<qSlicerAbstractPlanOptimizer::ParameterStruct> parameters = optimizer ? optimizer->parameters()
-    : QList<qSlicerAbstractPlanOptimizer::ParameterStruct>();
-  // Create the widgets when another optimizer is selected or its parameters changed
-  QStringList parameterNames = QStringList(optimizer ? optimizer->name() : QString());
-  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
-  {
-    parameterNames << parameter.name;
-  }
-  if (parameterNames != d->OptimizerSettingsParameterNames)
-  {
-    d->OptimizerSettingsParameterNames = parameterNames;
-
-    // Always shown, but disabled for optimizers without settings
-    d->CollapsibleButton_OptimizerSettings->setEnabled(!parameters.isEmpty());
-    if (parameters.isEmpty())
-    {
-      d->CollapsibleButton_OptimizerSettings->setCollapsed(true);
-    }
-
-    d->OptimizerParameterWidgets.clear();
-    while (d->formLayout_OptimizerSettings->rowCount() > 0)
-    {
-      d->formLayout_OptimizerSettings->removeRow(0);
-    }
-    for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
-    {
-      QWidget* widget = nullptr;
-      switch (parameter.type)
-      {
-        case qSlicerAbstractPlanOptimizer::SpinBoxParameter:
-          if (parameter.precision == 0)
-          {
-            QSpinBox* spinBox = new QSpinBox();
-            spinBox->setRange(qRound(parameter.minimumValue), qRound(parameter.maximumValue));
-            spinBox->setSingleStep(qMax(1, qRound(parameter.stepSize)));
-            connect(spinBox, SIGNAL(valueChanged(int)), this, SLOT(optimizerParameterChanged()));
-            widget = spinBox;
-          }
-          else
-          {
-            QDoubleSpinBox* spinBox = new QDoubleSpinBox();
-            spinBox->setDecimals(parameter.precision);
-            spinBox->setRange(parameter.minimumValue, parameter.maximumValue);
-            spinBox->setSingleStep(parameter.stepSize);
-            connect(spinBox, SIGNAL(valueChanged(double)), this, SLOT(optimizerParameterChanged()));
-            widget = spinBox;
-          }
-          break;
-        case qSlicerAbstractPlanOptimizer::NumberParameter:
-        case qSlicerAbstractPlanOptimizer::LineEditParameter:
-        {
-          QLineEdit* lineEdit = new QLineEdit();
-          if (parameter.type == qSlicerAbstractPlanOptimizer::NumberParameter)
-          {
-            QDoubleValidator* validator = new QDoubleValidator(lineEdit);
-            validator->setNotation(QDoubleValidator::ScientificNotation);
-            validator->setLocale(QLocale::c());
-            lineEdit->setValidator(validator);
-          }
-          connect(lineEdit, SIGNAL(editingFinished()), this, SLOT(optimizerParameterChanged()));
-          widget = lineEdit;
-          break;
-        }
-        case qSlicerAbstractPlanOptimizer::ComboBoxParameter:
-        {
-          QComboBox* comboBox = new QComboBox();
-          comboBox->addItems(parameter.options);
-          connect(comboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(optimizerParameterChanged()));
-          widget = comboBox;
-          break;
-        }
-        case qSlicerAbstractPlanOptimizer::CheckBoxParameter:
-        {
-          QCheckBox* checkBox = new QCheckBox();
-          connect(checkBox, SIGNAL(toggled(bool)), this, SLOT(optimizerParameterChanged()));
-          widget = checkBox;
-          break;
-        }
-      }
-      widget->setToolTip(parameter.tooltip);
-      QLabel* label = new QLabel(parameter.label);
-      label->setToolTip(parameter.tooltip);
-      d->formLayout_OptimizerSettings->addRow(label, widget);
-      d->OptimizerParameterWidgets[parameter.name] = widget;
-    }
-  }
-
   // Without inverse planning the tooltip of the disabled optimization section is shown instead
-  bool noSettings = planNode && planNode->GetInversePlanFlag() && parameters.isEmpty();
-  d->CollapsibleButton_OptimizerSettings->setToolTip(noSettings ? tr("The selected optimizer has no settings") : QString());
-
-  // Store all parameters in the plan, then show its values
-  if (optimizer && planNode)
-  {
-    planNode->DisableModifiedEventOn();
-    optimizer->setMissingParametersToDefault(planNode);
-    planNode->DisableModifiedEventOff();
-  }
-  for (const qSlicerAbstractPlanOptimizer::ParameterStruct& parameter : parameters)
-  {
-    QWidget* widget = d->OptimizerParameterWidgets.value(parameter.name);
-    QString value = optimizer->parameter(planNode, parameter.name);
-    const QSignalBlocker blocker(widget);
-    if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
-    {
-      spinBox->setValue(value.toInt());
-    }
-    else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
-    {
-      doubleSpinBox->setValue(value.toDouble());
-    }
-    else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
-    {
-      lineEdit->setText(value);
-    }
-    else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
-    {
-      comboBox->setCurrentIndex(comboBox->findText(value));
-    }
-    else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
-    {
-      checkBox->setChecked(optimizer->booleanParameter(planNode, parameter.name));
-    }
-  }
-  d->updateOptimizerParameterVisibility(optimizer, planNode);
+  QString noSettingsToolTip = (planNode && planNode->GetInversePlanFlag())
+    ? tr("The selected optimizer has no settings") : QString();
+  d->updatePlanSettingsSection(d->OptimizerSettings, optimizer, planNode, noSettingsToolTip);
 }
 
 //-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::optimizerParameterChanged()
+void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
   QWidget* widget = qobject_cast<QWidget*>(this->sender());
   vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
-  qSlicerAbstractPlanOptimizer* optimizer = (planNode && planNode->GetPlanOptimizerName())
-    ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
-  if (!widget || !optimizer)
+  if (!widget || !planNode)
   {
     return;
   }
 
-  QString name = d->OptimizerParameterWidgets.key(widget);
+  // The widget belongs either to the dose engine or to the optimizer settings
+  bool isDoseEngineSetting = d->DoseEngineSettings.ParameterWidgets.values().contains(widget);
+  qSlicerExternalBeamPlanningModuleWidgetPrivate::PlanSettingsSection& section =
+    isDoseEngineSetting ? d->DoseEngineSettings : d->OptimizerSettings;
+  qSlicerAbstractPlanParameterEngine* engine = nullptr;
+  if (isDoseEngineSetting && planNode->GetDoseEngineName())
+  {
+    engine = qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName());
+  }
+  else if (!isDoseEngineSetting && planNode->GetPlanOptimizerName())
+  {
+    engine = qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName());
+  }
+  if (!engine)
+  {
+    return;
+  }
+
+  QString name = section.ParameterWidgets.key(widget);
   QVariant value;
   if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
   {
@@ -2461,9 +2509,9 @@ void qSlicerExternalBeamPlanningModuleWidget::optimizerParameterChanged()
   }
 
   planNode->DisableModifiedEventOn();
-  optimizer->setParameter(planNode, name, value);
+  engine->setPlanParameter(planNode, name, value);
   planNode->DisableModifiedEventOff();
 
   // Update which settings are shown, e.g. the solver specific ones when the solver changes
-  d->updateOptimizerParameterVisibility(optimizer, planNode);
+  d->updatePlanParameterVisibility(section, engine, planNode);
 }

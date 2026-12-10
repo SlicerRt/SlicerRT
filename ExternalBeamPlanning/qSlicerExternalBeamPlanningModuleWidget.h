@@ -138,14 +138,16 @@ protected:
   void unlockWidgetsAfterRunning();
 
 protected slots:
-  /// Store a changed optimizer parameter in the plan
-  void optimizerParameterChanged();
+  /// Store a changed dose engine or optimizer setting in the plan
+  void planParameterChanged();
 
 protected:
   void setup() override;
   void enter() override;
   void onEnter();
 
+  /// Show the parameters of the plan's dose engine in the dose engine settings
+  void updateDoseEngineSettings();
   /// Show the parameters of the plan's optimizer in the optimizer settings
   void updateOptimizerSettings();
   /// Populate radiation mode combobox from the modes of the registered dose engines
