@@ -23,6 +23,7 @@
 
 // ExternalBeamPlanning includes
 #include "qSlicerExternalBeamPlanningModuleWidgetsExport.h"
+#include "qSlicerAbstractPlanParameterEngine.h"
 
 // Qt includes
 #include <QObject>
@@ -38,7 +39,7 @@ class qMRMLBeamParametersTabWidget;
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
 /// \brief Abstract dose calculation algorithm that can be used in the
 ///        External Beam Planning SlicerRT module as a base class for specific dose engine plugins
-class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public QObject
+class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public qSlicerAbstractPlanParameterEngine
 {
   Q_OBJECT
 
@@ -50,20 +51,22 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool canDoIonPlan READ canDoIonPlan WRITE setCanDoIonPlan)
   Q_PROPERTY(bool supportsBodySegment READ supportsBodySegment WRITE setSupportsBodySegment)
   Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
+  Q_PROPERTY(bool usesNumberOfFractions READ usesNumberOfFractions WRITE setUsesNumberOfFractions)
+  Q_PROPERTY(QStringList supportedRadiationModes READ supportedRadiationModes WRITE setSupportedRadiationModes)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
   static double DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM;
 
 public:
-  typedef QObject Superclass;
+  typedef qSlicerAbstractPlanParameterEngine Superclass;
   /// Constructor
   explicit qSlicerAbstractDoseEngine(QObject* parent=nullptr);
   /// Destructor
   ~qSlicerAbstractDoseEngine() override;
 
   /// Get dose engine name
-  virtual QString name()const;
+  QString name()const override;
   /// Set the name of the dose engine
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);
@@ -100,6 +103,19 @@ public:
 
   /// Whether cancelling the running calculation was requested
   Q_INVOKABLE bool isCancelRequested()const;
+
+  /// Number of fractions of the plan is used by the engine
+  bool usesNumberOfFractions()const;
+
+  /// Set whether the number of fractions is used
+  virtual void setUsesNumberOfFractions(bool usesNumberOfFractions);
+
+  /// Radiation modes the engine can calculate. Engines must set them, otherwise they are not offered.
+  /// Only modes known by vtkMRMLRTPlanNode::SetRadiationMode are offered, new modes have to be added there.
+  QStringList supportedRadiationModes()const;
+
+  /// Set the supported radiation modes
+  virtual void setSupportedRadiationModes(QStringList supportedRadiationModes);
 
 // Dose calculation related functions
 public:
@@ -327,6 +343,13 @@ protected:
 
   /// Set by \sa requestCancel, reset by the dose engine logic at the start of each calculation
   bool m_CancelRequested = false;
+
+  /// Does the dose engine use the number of fractions of the plan?
+  /// Is false by default, but can be set in the dose engine constructor
+  bool m_UsesNumberOfFractions = false;
+
+  /// Radiation modes the engine supports. Empty by default, \sa supportedRadiationModes
+  QStringList m_SupportedRadiationModes;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

@@ -73,7 +73,7 @@ qSlicerAbstractPlanOptimizerPrivate::qSlicerAbstractPlanOptimizerPrivate(qSlicer
 
 //----------------------------------------------------------------------------
 qSlicerAbstractPlanOptimizer::qSlicerAbstractPlanOptimizer(QObject* parent)
-  : Superclass(parent)
+  : Superclass("PlanOptimizer", parent)
   , m_Name(QString())
   , d_ptr( new qSlicerAbstractPlanOptimizerPrivate(*this) )
 {
@@ -191,6 +191,9 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
       planNode->GetScene()->AddNode(resultOptimizationVolumeNode);
     }
   }
+
+  // Store all parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(planNode);
 
   // Optimize
   QString errorMessage = this->optimizePlanUsingOptimizer(planNode, objectives, resultOptimizationVolumeNode);

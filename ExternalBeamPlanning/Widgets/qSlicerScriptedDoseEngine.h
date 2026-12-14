@@ -81,6 +81,17 @@ public:
   /// \sa canCancel
   void setCanCancel(bool canCancel) override;
 
+  /// Set whether the number of fractions is used
+  /// \sa usesNumberOfFractions
+  void setUsesNumberOfFractions(bool usesNumberOfFractions) override;
+
+  /// Set the supported radiation modes
+  /// \sa supportedRadiationModes
+  void setSupportedRadiationModes(QStringList supportedRadiationModes) override;
+
+  /// Call updatePlanParameters of the Python dose engine (optional)
+  bool updatePlanParameters(vtkMRMLRTPlanNode* planNode) override;
+
 // Dose calculation related functions (API functions to call from the subclass)
 protected:
   /// Calculate dose for a single beam. Called by \sa CalculateDose that performs actions generic

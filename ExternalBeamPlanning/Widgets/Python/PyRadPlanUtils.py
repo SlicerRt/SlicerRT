@@ -104,37 +104,41 @@ def preparePln(beamNode, ct, doseGridFromBeamNode=False):
   else:
     doseGrid = ct.grid.copy().resample(target_resolution=planNode.GetDoseGridSpacing())
 
-  # Get radiation mode from beamNode
-  if planNode.GetIonPlanFlag():
-    availableRadiationModes = ['protons', 'carbon']
-  else:
-    availableRadiationModes = ['photons', 'protons', 'carbon']
-  radiationMode = slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'radiationMode')
+  # Settings of the pyRadPlan dose engine. Also used by the optimizer, as they define the bixels
+  # of the dose influence matrix.
+  doseEngine = slicer.qSlicerDoseEnginePluginHandler().instance().doseEngineByName("pyRadPlan")
+  if doseEngine is None:
+    raise RuntimeError("The pyRadPlan dose engine is not registered. See the error log for why it could not be loaded.")
+  doseEngine.self().updatePlanParameters(planNode)
+  radiationMode = planNode.GetRadiationMode()
 
+  # Steering information (stf) settings, i.e. the beam geometry
+  propStf = {
+    "bixel_width": doseEngine.doublePlanParameter(planNode, "bixel_width"),
+    "gantry_angles": [beamNode.GetGantryAngle()],
+    "couch_angles": [beamNode.GetCouchAngle()],
+    "iso_center": isocenter
+  }
+  if radiationMode in ("photons", "VHEE"):
+    propStf["energy"] = doseEngine.doublePlanParameter(planNode, "energy")
+  else:
+    propStf["longitudinal_spot_spacing"] = doseEngine.doublePlanParameter(planNode, "longitudinal_spot_spacing")
 
   # Create plan object from dictionary
   pln = {
-    "radiation_mode": availableRadiationModes[radiationMode],
-    "machine": ['Generic'][slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'machine')],
-    "num_of_fractions": slicer.pyRadPlanEngine.scriptedEngine.doubleParameter(beamNode, 'numOfFractions'),
-    "prop_stf": {
-      # Beam geometry settings
-      "bixel_width": 5.0,
-      "gantry_angles": [beamNode.GetGantryAngle()],
-      "couch_angles": [beamNode.GetCouchAngle()],
-      "iso_center": isocenter
-    },
+    "radiation_mode": radiationMode,
+    "machine": doseEngine.planParameter(planNode, "machine"),
+    "num_of_fractions": planNode.GetNumberOfFractions(),
+    "prescribed_dose": planNode.GetRxDose() * planNode.GetNumberOfFractions(),
+    "dose_convention": "per_fraction",
+    "prop_stf": propStf,
 
     # Dose calculation settings
-    "prop_dose_calc": {"dose_grid": doseGrid},
+    "prop_dose_calc": {"engine": doseEngine.planParameter(planNode, "engine"), "dose_grid": doseGrid},
 
-    # Optimization settings
+    # Optimization settings, the solver is set by the optimizer
     "prop_opt": {},
   }
-
-  # Use scipy solver for protons
-  if pln["radiation_mode"] == "protons":
-    pln["prop_opt"] = {"solver": "scipy"}
 
   return create_pln(pln)
 

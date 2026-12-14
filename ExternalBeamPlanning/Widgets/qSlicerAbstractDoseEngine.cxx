@@ -95,7 +95,7 @@ qSlicerAbstractDoseEnginePrivate::qSlicerAbstractDoseEnginePrivate(qSlicerAbstra
 
 //----------------------------------------------------------------------------
 qSlicerAbstractDoseEngine::qSlicerAbstractDoseEngine(QObject* parent)
-  : Superclass(parent)
+  : Superclass("DoseEngine", parent)
   , m_Name(QString())
   , d_ptr( new qSlicerAbstractDoseEnginePrivate(*this) )
 {
@@ -183,6 +183,30 @@ bool qSlicerAbstractDoseEngine::isCancelRequested() const
   return this->m_CancelRequested;
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::usesNumberOfFractions() const
+{
+  return this->m_UsesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set usesNumberOfFractions by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+QStringList qSlicerAbstractDoseEngine::supportedRadiationModes() const
+{
+  return this->m_SupportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set supportedRadiationModes by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {
@@ -262,6 +286,9 @@ QString qSlicerAbstractDoseEngine::calculateDose(vtkMRMLRTBeamNode* beamNode)
   std::string resultDoseNodeName = std::string(beamNode->GetName()) + "_Dose";
   resultDoseVolumeNode->SetName(resultDoseNodeName.c_str());
 
+  // Store all plan parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(parentPlanNode);
+
   // Calculate dose
   QString errorMessage = this->calculateDoseUsingEngine(beamNode, resultDoseVolumeNode);
   if (errorMessage.isEmpty())
@@ -337,6 +364,9 @@ QString qSlicerAbstractDoseEngine::calculateDoseInfluenceMatrix(vtkMRMLRTBeamNod
     
   // Remove past intermediate results for beam before calculating dose again
   this->removeIntermediateResults(beamNode);
+
+  // Store all plan parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(parentPlanNode);
 
   // Calculate dose
   QString errorMessage = this->calculateDoseInfluenceMatrixUsingEngine(beamNode);

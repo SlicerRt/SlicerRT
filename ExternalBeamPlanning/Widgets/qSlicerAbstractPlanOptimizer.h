@@ -22,9 +22,14 @@
 // ExternalBeamPlanning includes
 #include "qSlicerExternalBeamPlanningModuleWidgetsExport.h"
 #include "qSlicerAbstractObjective.h"
+#include "qSlicerAbstractPlanParameterEngine.h"
 
 // Qt includes
+#include <QList>
+#include <QMap>
 #include <QObject>
+#include <QStringList>
+#include <QVariant>
 
 // VTK includes
 #include <vtkSmartPointer.h>
@@ -39,7 +44,7 @@ class vtkMRMLRTObjectiveNode;
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
 /// \brief Abstract plan optimization algorithm that can be used in the
 ///        External Beam Planning SlicerRT module as a base class for specific plan optimizer plugins
-class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractPlanOptimizer : public QObject
+class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractPlanOptimizer : public qSlicerAbstractPlanParameterEngine
 {
   Q_OBJECT
 
@@ -54,14 +59,14 @@ public:
   static double DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM;
 
 public:
-  typedef QObject Superclass;
+  typedef qSlicerAbstractPlanParameterEngine Superclass;
   /// Constructor
   explicit qSlicerAbstractPlanOptimizer(QObject* parent=nullptr);
   /// Destructor
   ~qSlicerAbstractPlanOptimizer() override;
 
   /// Get plan optimizer name
-  virtual QString name()const;
+  QString name()const override;
   /// Set the name of the plan optimizer
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);
