@@ -32,7 +32,7 @@
 class vtkMRMLRTPlanNode;
 
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
-/// \brief Base class of dose engines and plan optimizers for their settings stored in the plan
+/// \brief Base class of dose engines, plan optimizers and leaf sequencers for their settings stored in the plan
 ///
 /// The plan parameters are defined in the constructor (or __init__ in Python), shown in the settings
 /// section of the engine in the module and stored in the plan node as attributes, so they are saved

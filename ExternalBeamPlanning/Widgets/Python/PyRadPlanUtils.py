@@ -142,6 +142,105 @@ def preparePln(beamNode, ct, doseGridFromBeamNode=False):
 
   return create_pln(pln)
 
+#------------------------------------------------------------------------------
+def prepareBeamDoseInfluence(beamNode):
+  """
+  ct, cst, pln and stf of a beam, and the dij of the dose influence matrix stored on the beam
+  (None if the beam has none).
+  """
+  from scipy.sparse import csc_matrix
+  from pyRadPlan import generate_stf
+  from pyRadPlan.dij import Dij
+
+  ct = prepareCt(beamNode)
+  cst = prepareCst(beamNode, ct)
+  pln = preparePln(beamNode, ct, doseGridFromBeamNode=True)
+  stf = generate_stf(ct, cst, pln)
+
+  dij = None
+  numberOfColumns = beamNode.GetDoseInfluenceMatrixColumnCount()
+  if numberOfColumns > 0:
+    # The bixels are generated again from the current plan, so they only match the stored matrix if
+    # the plan (e.g. target, isocenter, angles, dose engine settings) is unchanged since its calculation
+    if numberOfColumns != stf.total_number_of_bixels:
+      raise ValueError(f"The dose influence matrix of beam '{beamNode.GetName()}' has {numberOfColumns} bixels, but "
+        f"the beam has {stf.total_number_of_bixels} bixels with the current plan. The plan changed since the dose "
+        "influence matrix was calculated. Calculate it again.")
+    fieldData = beamNode.GetDoseInfluenceMatrixFieldData()
+    data = np.array(fieldData.GetArray('Data'), dtype=np.float32)
+    indices = np.array(fieldData.GetArray('Indices'), dtype=np.int32)
+    indptr = np.array(fieldData.GetArray('Indptr'), dtype=np.int32)
+    doseGrid = pln.prop_dose_calc['dose_grid']
+    dij = Dij(
+      dose_grid=doseGrid,
+      ct_grid=ct.grid,
+      physical_dose=csc_matrix((data, indices, indptr), shape=(doseGrid.num_voxels, numberOfColumns)),
+      num_of_beams=1,
+      beam_num=stf.bixel_beam_index_map,
+      ray_num=stf.bixel_ray_index_per_beam_map,
+      bixel_num=stf.bixel_index_per_beam_map
+    )
+  return ct, cst, pln, stf, dij
+
+#------------------------------------------------------------------------------
+def composeBeams(stfList, dijList):
+  """
+  stf and dij of all beams, in the order of the lists. The dij is None if a beam has none.
+  """
+  from pyRadPlan.dij import compose_beam_dijs
+  from pyRadPlan.stf import SteeringInformation
+
+  if len(stfList) == 1:
+    return stfList[0], dijList[0]
+  beams = []
+  for beamStf in stfList:
+    beams.extend(beamStf.beams)
+  stf = SteeringInformation(beams=beams)
+  dij = compose_beam_dijs(dijList) if all(beamDij is not None for beamDij in dijList) else None
+  return stf, dij
+
+#------------------------------------------------------------------------------
+def addDoseVolume(planNode, name, image):
+  """Add a dose volume under the plan in the subject hierarchy."""
+  shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+  doseVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", name)
+  displayNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeDisplayNode")
+  doseVolumeNode.SetAndObserveDisplayNodeID(displayNode.GetID())
+  sitkUtils.PushVolumeToSlicer(image, doseVolumeNode)
+  itemID = shNode.GetItemByDataNode(doseVolumeNode)
+  shNode.SetItemParent(itemID, planNode.GetPlanSubjectHierarchyItemID())
+  shNode.SetItemAttribute(itemID, 'DoseUnitName', "Gy")
+  shNode.SetItemAttribute(itemID, 'DoseUnitValue', "1.0")
+  doseVolumeNode.SetAttribute("DicomRtImport.DoseVolume", "1")
+  shNode.RequestOwnerPluginSearch(itemID)
+  shNode.ItemModified(itemID)
+  displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeDose_ColorTable_Relative")
+  displayNode.AutoWindowLevelOn()
+  displayNode.SetLowerThreshold(0.05 * planNode.GetRxDose())
+  displayNode.ApplyThresholdOn()
+  return doseVolumeNode
+
+#------------------------------------------------------------------------------
+def segmentBeamLimitingDevices(segment):
+  """
+  Jaws (X1, X2, Y1, Y2) and MLC (dict with orientation, N+1 leaf pair boundaries and N x 2
+  positions) of a step-and-shoot segment of a pyRadPlan delivery sequence, in the beam's eye view.
+  """
+  state = segment.start
+  mlc = None
+  if state.mlc is not None and state.mlc.leaf_positions is not None:
+    lowerBoundaries = np.asarray(state.mlc.leaf_position_boundaries, dtype=float)
+    mlc = {
+      "orientation": state.mlc.device_orientation,
+      "boundaries": np.append(lowerBoundaries, lowerBoundaries[-1] + state.mlc.leaf_width),
+      "positions": np.asarray(state.mlc.leaf_positions, dtype=float),
+    }
+
+  jaws = {jaw.device_orientation: [float(p) for p in jaw.positions] for jaw in state.jaws}
+  if "X" not in jaws or "Y" not in jaws:
+    raise ValueError(f"Segment has no X and Y jaws (jaws: {sorted(jaws)})")
+  return (*jaws["X"], *jaws["Y"]), mlc
+
 
 #------------------------------------------------------------------------------
 # HELPERS

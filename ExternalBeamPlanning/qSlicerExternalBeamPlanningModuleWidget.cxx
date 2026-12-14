@@ -47,10 +47,13 @@
 
 // ExternalBeamPlanning Widgets includes
 #include "qSlicerAbstractDoseEngine.h"
+#include "qSlicerAbstractLeafSequencer.h"
 #include "qSlicerAbstractObjective.h"
 #include "qSlicerAbstractPlanOptimizer.h"
 #include "qSlicerDoseEngineLogic.h"
 #include "qSlicerDoseEnginePluginHandler.h"
+#include "qSlicerLeafSequencerPluginHandler.h"
+#include "qSlicerLeafSequencerLogic.h"
 #include "qSlicerMockDoseEngine.h"
 #include "qSlicerMockPlanOptimizer.h"
 #if defined(EXTENSION_BUILDS_IPOPT)
@@ -143,19 +146,25 @@ public:
   qSlicerDoseEngineLogic* DoseEngineLogic;
   /// Optimization engine logic for optimization related functions
   qSlicerPlanOptimizerLogic* PlanOptimizerLogic;
+  /// Leaf sequencer logic for leaf sequencing related functions
+  qSlicerLeafSequencerLogic* LeafSequencerLogic;
   /// Dose engine of the running dose calculation, null if none is running
   QPointer<qSlicerAbstractDoseEngine> RunningDoseEngine;
   /// Optimizer of the running optimization, null if none is running
   QPointer<qSlicerAbstractPlanOptimizer> RunningPlanOptimizer;
+  /// Leaf sequencer of the running sequencing, null if none is running
+  QPointer<qSlicerAbstractLeafSequencer> RunningLeafSequencer;
   /// Widgets disabled while a calculation is running, enabled again when it is finished
   QList<QPointer<QWidget>> WidgetsDisabledWhileRunning;
   /// Settings of the plan's dose engine
   PlanSettingsSection DoseEngineSettings;
   /// Settings of the plan's optimizer
   PlanSettingsSection OptimizerSettings;
+  /// Settings of the plan's leaf sequencer
+  PlanSettingsSection LeafSequencerSettings;
 
-  /// Whether a dose calculation or optimization is running
-  bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer; }
+  /// Whether a dose calculation, optimization or leaf sequencing is running
+  bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer || this->RunningLeafSequencer; }
 };
 
 //-----------------------------------------------------------------------------
@@ -169,9 +178,11 @@ qSlicerExternalBeamPlanningModuleWidgetPrivate::qSlicerExternalBeamPlanningModul
   , PyRadPlanAvailable(true)
   , DoseEngineLogic(nullptr)
   , PlanOptimizerLogic(nullptr)
+  , LeafSequencerLogic(nullptr)
 {
   this->DoseEngineLogic = new qSlicerDoseEngineLogic(&object);
   this->PlanOptimizerLogic = new qSlicerPlanOptimizerLogic(&object);
+  this->LeafSequencerLogic = new qSlicerLeafSequencerLogic(&object);
 }
 
 //-----------------------------------------------------------------------------
@@ -186,6 +197,11 @@ qSlicerExternalBeamPlanningModuleWidgetPrivate::~qSlicerExternalBeamPlanningModu
   {
     delete this->PlanOptimizerLogic;
     this->PlanOptimizerLogic = nullptr;
+  }
+  if (this->LeafSequencerLogic)
+  {
+    delete this->LeafSequencerLogic;
+    this->LeafSequencerLogic = nullptr;
   }
 }
 
@@ -498,6 +514,22 @@ void qSlicerExternalBeamPlanningModuleWidget::enter()
     "  except Exception: \n"
     "    logging.error(traceback.format_exc()) \n") );
 
+  // Python leaf sequencers
+  context.evalScript( QString(
+    "from LeafSequencers import * \n"
+    "import qSlicerExternalBeamPlanningModuleWidgetsPythonQt as sequencers \n"
+    "import traceback \n"
+    "import logging \n"
+    "try: \n"
+    "  slicer.modules.leafSequencerNames \n"
+    "except AttributeError: \n"
+    "  slicer.modules.leafSequencerNames = [] \n"
+    "for sequencerName in slicer.modules.leafSequencerNames: \n"
+    "  try: \n"
+    "    exec(\"{0}Instance = sequencers.qSlicerScriptedLeafSequencer(None); {0}Instance.setPythonSource({0}.__file__.replace('\\\\\\\\','/')); {0}Instance.self().register()\".format(sequencerName)) \n"
+    "  except Exception: \n"
+    "    logging.error(traceback.format_exc()) \n") );
+
   this->onEnter();
   this->Superclass::enter();
 }
@@ -550,7 +582,8 @@ void qSlicerExternalBeamPlanningModuleWidget::onEnter()
     "_ebpPyRadPlanAvailable = False\n"
     "try:\n"
     " import pyRadPlan\n"
-    " assert pyRadPlan.__version__ == '0.9.0'\n"
+    //TODO: Require pyRadPlan 0.11 once it is released (any version is accepted while developing with pyRadPlan develop)
+    //" assert pyRadPlan.__version__ == '0.9.0'\n"
     " _ebpPyRadPlanAvailable = True\n"
     "except (ImportError, AttributeError, AssertionError):\n"
     " pass\n"));
@@ -603,6 +636,8 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   d->DoseEngineSettings.FormLayout = d->formLayout_DoseEngineSettings;
   d->OptimizerSettings.CollapsibleButton = d->CollapsibleButton_OptimizerSettings;
   d->OptimizerSettings.FormLayout = d->formLayout_OptimizerSettings;
+  d->LeafSequencerSettings.CollapsibleButton = d->CollapsibleButton_LeafSequencerSettings;
+  d->LeafSequencerSettings.FormLayout = d->formLayout_LeafSequencerSettings;
 
   d->label_SegmentationWarning->setVisible(false);
 
@@ -685,6 +720,10 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->comboBox_PlanOptimizer, SIGNAL(currentTextChanged(const QString&)), this, SLOT(PlanOptimizerChanged(const QString&)));
   connect( d->pushButton_OptimizePlan, SIGNAL(clicked()), this, SLOT(optimizePlanClicked()));
 
+  // Leaf sequencing
+  connect(d->comboBox_LeafSequencer, SIGNAL(currentTextChanged(const QString&)), this, SLOT(leafSequencerChanged(const QString&)));
+  connect(d->pushButton_SequencePlan, SIGNAL(clicked()), this, SLOT(sequencePlanClicked()));
+
   // Objective Table
   connect(d->pushButton_AddObjective, SIGNAL(clicked()), this, SLOT(addObjectiveClicked()));
   connect(d->pushButton_RemoveObjective, SIGNAL(clicked()), this, SLOT(removeObjectiveClicked()));
@@ -694,6 +733,8 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->PlanOptimizerLogic, SIGNAL(progressInfoUpdated(QString)), this, SLOT(onOptimizerProgressInfoUpdated(QString)) );
   connect( d->PlanOptimizerLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onOptimizerLogMessageAdded(QString)) );
   connect( d->DoseEngineLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onDoseEngineLogMessageAdded(QString)) );
+  connect( d->LeafSequencerLogic, SIGNAL(progressInfoUpdated(QString)), this, SLOT(onLeafSequencerProgressInfoUpdated(QString)) );
+  connect( d->LeafSequencerLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onOptimizerLogMessageAdded(QString)) );
 
   // Calculation logs
   d->plainTextEdit_OptimizationLog->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -736,6 +777,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
     // Clear the settings of the previous plan
     this->updateDoseEngineSettings();
     this->updateOptimizerSettings();
+    this->updateLeafSequencerSettings();
     return;
   }
 
@@ -786,6 +828,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
   // Populate optimiization engines combobox
   this->updatePlanOptimizers();
 
+  // Populate leaf sequencers combobox
+  this->updateLeafSequencers();
+
   // Set prescription
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
   d->spinBox_NumberOfFractions->setValue(planNode->GetNumberOfFractions());
@@ -821,6 +866,15 @@ void qSlicerExternalBeamPlanningModuleWidget::updateCalculationButtonsState()
   d->pushButton_CalculateDose->setToolTip(disabledReason);
   d->pushButton_OptimizePlan->setEnabled(hasBeams && planNode->GetInversePlanFlag());
   d->pushButton_OptimizePlan->setToolTip(disabledReason);
+
+  // Sequencing needs the optimized fluence of the beams and the requirements of the sequencer
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  QString sequencingDisabledReason = !sequencer ? tr("No leaf sequencer available")
+    : sequencer->sequencingUnavailableReason(planNode);
+  d->pushButton_SequencePlan->setEnabled(inversePlanning && sequencingDisabledReason.isEmpty());
+  d->pushButton_SequencePlan->setToolTip(sequencingDisabledReason.isEmpty()
+    ? tr("Sequence the optimized fluence of the beams into MLC segments") : sequencingDisabledReason);
 }
 
 //-----------------------------------------------------------------------------
@@ -1657,6 +1711,7 @@ void qSlicerExternalBeamPlanningModuleWidget::inversePlanningCheckboxStateChange
 
   // Update Optimization engines
   this->updatePlanOptimizers();
+  this->updateLeafSequencers();
 }
 
 //-----------------------------------------------------------------------------
@@ -2282,6 +2337,141 @@ void qSlicerExternalBeamPlanningModuleWidget::PlanOptimizerChanged(const QString
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateLeafSequencers()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+
+  // Always refill and select the plan's sequencer, as the plan may have changed even if the list did not.
+  // Only sequencers of the plan's radiation mode are offered.
+  QString radiationMode = QString::fromStdString(planNode->GetRadiationMode());
+  QSignalBlocker blocker(d->comboBox_LeafSequencer);
+  d->comboBox_LeafSequencer->clear();
+  for (qSlicerAbstractLeafSequencer* sequencer : qSlicerLeafSequencerPluginHandler::instance()->registeredLeafSequencers())
+  {
+    if (sequencer->supportedRadiationModes().contains(radiationMode))
+    {
+      d->comboBox_LeafSequencer->addItem(sequencer->name());
+    }
+  }
+
+  // Without a sequencer for the plan's radiation mode, there is nothing to show
+  d->CollapsibleButton_LeafSequencing->setVisible(d->comboBox_LeafSequencer->count() > 0);
+  if (d->comboBox_LeafSequencer->count() == 0)
+  {
+    this->updateLeafSequencerSettings();
+    return;
+  }
+
+  // Select the plan's sequencer, or the first one if it has none
+  int index = d->comboBox_LeafSequencer->findText(
+    planNode->GetLeafSequencerName() ? QString::fromUtf8(planNode->GetLeafSequencerName()) : QString());
+  d->comboBox_LeafSequencer->setCurrentIndex(index >= 0 ? index : 0);
+  // Apply the selection, as signals are blocked
+  this->leafSequencerChanged(d->comboBox_LeafSequencer->currentText());
+  this->updateLeafSequencerSettings();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::leafSequencerChanged(const QString& text)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+  if (planNode->GetLeafSequencerName() && text == QString::fromUtf8(planNode->GetLeafSequencerName()))
+  {
+    return;
+  }
+
+  qSlicerAbstractLeafSequencer* sequencer = qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(text);
+  if (!sequencer)
+  {
+    qCritical() << Q_FUNC_INFO << ": Failed to access leaf sequencer with name" << text;
+    return;
+  }
+
+  // Remove the settings of the previous sequencer
+  qSlicerAbstractLeafSequencer* previousSequencer = planNode->GetLeafSequencerName()
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  planNode->DisableModifiedEventOn();
+  if (previousSequencer)
+  {
+    previousSequencer->removePlanParameters(planNode);
+  }
+  planNode->SetLeafSequencerName(sequencer->name().toUtf8().constData());
+  planNode->DisableModifiedEventOff();
+
+  this->updateLeafSequencerSettings();
+  this->updateCalculationButtonsState();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::sequencePlanClicked()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  if (!sequencer)
+  {
+    d->label_LeafSequencingStatus->setText(tr("No leaf sequencer selected"));
+    return;
+  }
+
+  QElapsedTimer time;
+  time.start();
+  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
+
+  // Messages go to the optimization log, which shows the whole inverse planning workflow
+  d->CollapsibleButton_OptimizationLog->setCollapsed(false);
+  d->plainTextEdit_OptimizationLog->appendPlainText(tr("Starting leaf sequencing of plan '%1' using %2")
+    .arg(QString::fromUtf8(planNode->GetName())).arg(sequencer->name()));
+  d->label_LeafSequencingStatus->setText(tr("Starting leaf sequencing..."));
+
+  d->RunningLeafSequencer = sequencer;
+  this->lockWidgetsWhileRunning(d->CollapsibleButton_Optimization,
+    { d->label_LeafSequencingStatus, d->CollapsibleButton_OptimizationLog });
+  d->pushButton_SequencePlan->setEnabled(false);
+
+  QString errorMessage = d->LeafSequencerLogic->sequencePlan(planNode);
+
+  d->RunningLeafSequencer = nullptr;
+  this->unlockWidgetsAfterRunning();
+  this->updateCalculationButtonsState();
+
+  QString message = errorMessage.isEmpty()
+    ? tr("Leaf sequencing finished in %1 s").arg(time.elapsed() / 1000.0)
+    : tr("ERROR: %1").arg(errorMessage);
+  if (!errorMessage.isEmpty())
+  {
+    qCritical() << Q_FUNC_INFO << ": " << message;
+  }
+  d->label_LeafSequencingStatus->setText(message);
+  d->plainTextEdit_OptimizationLog->appendPlainText(message);
+
+  QApplication::restoreOverrideCursor();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::onLeafSequencerProgressInfoUpdated(QString info)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  d->label_LeafSequencingStatus->setText(tr("Leaf sequencing in progress: ") + info);
+  QApplication::processEvents();
+}
+
+//-----------------------------------------------------------------------------
 void qSlicerExternalBeamPlanningModuleWidget::onProgressUpdated(double progress)
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
@@ -2456,6 +2646,20 @@ void qSlicerExternalBeamPlanningModuleWidget::updateOptimizerSettings()
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateLeafSequencerSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  // Without inverse planning the tooltip of the disabled optimization section is shown instead
+  QString noSettingsToolTip = (planNode && planNode->GetInversePlanFlag())
+    ? tr("The selected leaf sequencer has no settings") : QString();
+  d->updatePlanSettingsSection(d->LeafSequencerSettings, sequencer, planNode, noSettingsToolTip);
+}
+
+//-----------------------------------------------------------------------------
 void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
@@ -2467,25 +2671,33 @@ void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
     return;
   }
 
-  // The widget belongs either to the dose engine or to the optimizer settings
-  bool isDoseEngineSetting = d->DoseEngineSettings.ParameterWidgets.values().contains(widget);
-  qSlicerExternalBeamPlanningModuleWidgetPrivate::PlanSettingsSection& section =
-    isDoseEngineSetting ? d->DoseEngineSettings : d->OptimizerSettings;
+  // The widget belongs to the dose engine, optimizer or leaf sequencer settings
+  qSlicerExternalBeamPlanningModuleWidgetPrivate::PlanSettingsSection* section = nullptr;
   qSlicerAbstractPlanParameterEngine* engine = nullptr;
-  if (isDoseEngineSetting && planNode->GetDoseEngineName())
+  if (d->DoseEngineSettings.ParameterWidgets.values().contains(widget))
   {
-    engine = qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName());
+    section = &d->DoseEngineSettings;
+    engine = planNode->GetDoseEngineName()
+      ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
   }
-  else if (!isDoseEngineSetting && planNode->GetPlanOptimizerName())
+  else if (d->OptimizerSettings.ParameterWidgets.values().contains(widget))
   {
-    engine = qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName());
+    section = &d->OptimizerSettings;
+    engine = planNode->GetPlanOptimizerName()
+      ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
   }
-  if (!engine)
+  else if (d->LeafSequencerSettings.ParameterWidgets.values().contains(widget))
+  {
+    section = &d->LeafSequencerSettings;
+    engine = planNode->GetLeafSequencerName()
+      ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  }
+  if (!section || !engine)
   {
     return;
   }
 
-  QString name = section.ParameterWidgets.key(widget);
+  QString name = section->ParameterWidgets.key(widget);
   QVariant value;
   if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
   {
@@ -2513,5 +2725,5 @@ void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
   planNode->DisableModifiedEventOff();
 
   // Update which settings are shown, e.g. the solver specific ones when the solver changes
-  d->updatePlanParameterVisibility(section, engine, planNode);
+  d->updatePlanParameterVisibility(*section, engine, planNode);
 }

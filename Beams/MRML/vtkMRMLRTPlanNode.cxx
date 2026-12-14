@@ -77,6 +77,7 @@ vtkMRMLRTPlanNode::~vtkMRMLRTPlanNode()
   this->SetBodySegmentID(nullptr);
   this->SetDoseEngineName(nullptr);
   this->SetPlanOptimizerName(nullptr);
+  this->SetLeafSequencerName(nullptr);
 }
 
 //----------------------------------------------------------------------------
@@ -91,6 +92,7 @@ void vtkMRMLRTPlanNode::WriteXML(ostream& of, int nIndent)
   vtkMRMLWriteXMLStringMacro(BodySegmentID, BodySegmentID);
   vtkMRMLWriteXMLStringMacro(DoseEngineName, DoseEngineName);
   vtkMRMLWriteXMLStringMacro(PlanOptimizerName, PlanOptimizerName);
+  vtkMRMLWriteXMLStringMacro(LeafSequencerName, LeafSequencerName);
   vtkMRMLWriteXMLFloatMacro(RxDose, RxDose);
   vtkMRMLWriteXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLWriteXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
@@ -112,6 +114,7 @@ void vtkMRMLRTPlanNode::ReadXMLAttributes(const char** atts)
   vtkMRMLReadXMLStringMacro(BodySegmentID, BodySegmentID);
   vtkMRMLReadXMLStringMacro(DoseEngineName, DoseEngineName);
   vtkMRMLReadXMLStringMacro(PlanOptimizerName, PlanOptimizerName);
+  vtkMRMLReadXMLStringMacro(LeafSequencerName, LeafSequencerName);
   vtkMRMLReadXMLFloatMacro(RxDose, RxDose);
   vtkMRMLReadXMLIntMacro(IsocenterSpecification, IsocenterSpecification);
   vtkMRMLReadXMLVectorMacro(DoseGridSpacing, DoseGridSpacing, double, 3);
@@ -143,6 +146,7 @@ void vtkMRMLRTPlanNode::Copy(vtkMRMLNode *anode)
   vtkMRMLCopyIntMacro(NextBeamNumber);
   vtkMRMLCopyStringMacro(DoseEngineName);
   vtkMRMLCopyStringMacro(PlanOptimizerName);
+  vtkMRMLCopyStringMacro(LeafSequencerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
   vtkMRMLCopyStdStringMacro(RadiationMode);
@@ -186,6 +190,7 @@ void vtkMRMLRTPlanNode::CopyContent(vtkMRMLNode *anode, bool deepCopy/*=true*/)
   vtkMRMLCopyIntMacro(NextBeamNumber);
   vtkMRMLCopyStringMacro(DoseEngineName);
   vtkMRMLCopyStringMacro(PlanOptimizerName);
+  vtkMRMLCopyStringMacro(LeafSequencerName);
   vtkMRMLCopyVectorMacro(DoseGridSpacing, double, 3);
   vtkMRMLCopyBooleanMacro(IonPlanFlag);
   vtkMRMLCopyStdStringMacro(RadiationMode);
@@ -204,6 +209,7 @@ void vtkMRMLRTPlanNode::PrintSelf(ostream& os, vtkIndent indent)
   vtkMRMLPrintStringMacro(BodySegmentID);
   vtkMRMLPrintStringMacro(DoseEngineName);
   vtkMRMLPrintStringMacro(PlanOptimizerName);
+  vtkMRMLPrintStringMacro(LeafSequencerName);
   vtkMRMLPrintFloatMacro(RxDose);
   vtkMRMLPrintIntMacro(IsocenterSpecification);
   vtkMRMLPrintVectorMacro(DoseGridSpacing, double, 3);

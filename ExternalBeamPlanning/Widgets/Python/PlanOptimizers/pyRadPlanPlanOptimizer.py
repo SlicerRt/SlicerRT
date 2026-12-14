@@ -1,10 +1,9 @@
 import slicer
 import numpy as np
 import logging
-from scipy.sparse import csc_matrix
 from PlanOptimizers import *
 from slicer.i18n import tr as _
-from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, createComputeControl
+from Python.PyRadPlanUtils import prepareBeamDoseInfluence, composeBeams, addDoseVolume, createComputeControl
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -148,7 +147,12 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     availableObjectivesDict = {}
 
     for objName, objClass in get_available_objectives().items():
-      objInstance = objClass()
+      try:
+        objInstance = objClass()
+      except Exception as e:
+        # E.g. outcome model objectives, which need a model
+        logger.info(f"Objective '{objName}' is not offered, as it has no default parameters: {e}")
+        continue
       parameterDict = {}
       parameterNames = objInstance.parameter_names
       parameterDefaultValues = objInstance.parameters
@@ -237,12 +241,8 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
   def _optimizePlan(self, planNode, objectives, resultOptimizationVolumeNode):
     import sitkUtils
     import SimpleITK as sitk
-    from pyRadPlan import (
-      generate_stf,
-      fluence_optimization,
-    )
+    from pyRadPlan import fluence_optimization
     from pyRadPlan.core import observe_reports, observe_control
-    from pyRadPlan.dij import Dij, compose_beam_dijs
     from pyRadPlan.optimization.objectives import get_objective
 
 
@@ -321,8 +321,10 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
       except:
         triedBeamIndex += 1
 
-    # Get dij of each beam
+    # Get dij and stf of each beam
     dijList = []
+    stfList = []
+    beamNodes = []
     beamIndex = 0
     for beamName in beamNames:
 
@@ -333,48 +335,16 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
       beamNode = planNode.GetBeamByName(beamName)
       logger.info(f"Processing beam: {beamName}")
-
-      # Prepare the ct
-      ct = prepareCt(beamNode)
-
-      # Prepare the cst
-      cst = prepareCst(beamNode, ct)
-
-      # Prepare the plan configuration
-      pln = preparePln(beamNode, ct, doseGridFromBeamNode=True)
-
-      # Generate Steering Geometry ("stf")
-      stf = generate_stf(ct, cst, pln)
-
-      # Get Dose Influence Matrix (coo_matrix)
-      fieldData = beamNode.GetDoseInfluenceMatrixFieldData()
-      data = np.array(fieldData.GetArray('Data'), dtype=np.float32)
-      indices = np.array(fieldData.GetArray('Indices'), dtype=np.int32)
-      indptr = np.array(fieldData.GetArray('Indptr'), dtype=np.int32)
-
-      # Convert to csc_matrix
-      numOfCols = len(indptr) - 1
-      numberOfVoxels = pln.prop_dose_calc['dose_grid'].num_voxels
-      doseInfluenceMatrix = csc_matrix((data, indices, indptr), shape=(numberOfVoxels, numOfCols))
-
-      # Create Dij object
-      dij = Dij(
-        dose_grid=pln.prop_dose_calc['dose_grid'],
-        ct_grid=ct.grid,
-        physical_dose=doseInfluenceMatrix,
-        num_of_beams = 1,
-        beam_num=stf.bixel_beam_index_map,
-        ray_num=stf.bixel_ray_index_per_beam_map,
-        bixel_num=stf.bixel_index_per_beam_map
-      )
+      ct, cst, pln, stf, dij = prepareBeamDoseInfluence(beamNode)
+      if dij is None:
+        raise ValueError(f"No dose influence matrix for beam '{beamName}'. Calculate it first.")
 
       dijList.append(dij)
+      stfList.append(stf)
+      beamNodes.append(beamNode)
 
-    # Compose dij from all beams
-    if len(dijList) > 1:
-      dij = compose_beam_dijs(dijList)
-    else:
-      dij = dijList[0]
+    # Compose dij and stf from all beams
+    stf, dij = composeBeams(stfList, dijList)
 
 
     ########################### Update overlap priorities & objectives in cst ############################
@@ -420,7 +390,8 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     # When stopping is requested, the solver returns its current fluence at the next iteration
     optInfo = {}
     with observe_reports(self._onPyRadPlanReport), observe_control(createComputeControl(self.scriptedPlanOptimizer)):
-      fluence = fluence_optimization(ct, cst, stf, dij, pln, opt_info=optInfo)
+      optimizationResult = fluence_optimization(ct, cst, stf, dij, pln, opt_info=optInfo)
+    fluence = optimizationResult.fluence
 
     resultInfo = optInfo.get('result_info', {})
     logger.info(f"Fluence optimization finished: {resultInfo}")
@@ -429,6 +400,13 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
         return "Optimization stopped before the first solver iteration (no result)"
       logger.info("Fluence optimization stopped by the user. The best result so far is used.")
 
+    # Store the bixel weights of each beam, in the column order of its dose influence matrix
+    columnOffset = 0
+    for beamNode in beamNodes:
+      numberOfColumns = beamNode.GetDoseInfluenceMatrixColumnCount()
+      beamNode.SetOptimizedFluence(np.asarray(fluence[columnOffset:columnOffset + numberOfColumns], dtype=float).tolist())
+      columnOffset += numberOfColumns
+
     # Result
     result = dij.compute_result_ct_grid(fluence)
 
@@ -436,40 +414,14 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     ##################################### Visualize dose in Slicer #######################################
     self.progressInfo("visualize dose")
 
-    # Get global variables for dose volume node naming and hierarchy placement
-    shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-    planItemID = shNode.GetItemByDataNode(planNode)
-    rxDose = planNode.GetRxDose()
-
-    # Get dose for each and beam
+    # Dose of each beam
     if (planNode.GetNumberOfBeams() > 1):
       for i, beamName in enumerate(beamNames):
-        # Create a new volume node for each beam
-        beamDoseVolumeNodeName = f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamName}'
-        beamDoseVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", beamDoseVolumeNodeName)
-        displayNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeDisplayNode")
-        beamDoseVolumeNode.SetAndObserveDisplayNodeID(displayNode.GetID())
-        sitkUtils.PushVolumeToSlicer(result['physical_dose_beam'][i], beamDoseVolumeNode)
-
-        # Place under the plan in the hierarchy
-        itemID = shNode.GetItemByDataNode(beamDoseVolumeNode)
-        shNode.SetItemParent(itemID, planItemID)
-
-        # Tag & trigger re-evaluation as dose volume
-        shNode.SetItemAttribute(itemID, 'DoseUnitName', "Gy")
-        shNode.SetItemAttribute(itemID, 'DoseUnitValue', "1.0")
-        beamDoseVolumeNode.SetAttribute("DicomRtImport.DoseVolume", "1")
-        shNode.RequestOwnerPluginSearch(itemID)
-        shNode.ItemModified(itemID)
-
-        # Set colormap
-        displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeDose_ColorTable_Relative")
-        displayNode.AutoWindowLevelOn()
-        displayNode.SetLowerThreshold(0.05*rxDose)
-        displayNode.ApplyThresholdOn()
+        addDoseVolume(planNode, f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamName}',
+          result.beam_quantities["physical_dose"][i].values)
 
     # Push total dose to volumeNode in Slicer, set name & overlay on CT
-    sitkUtils.PushVolumeToSlicer(result["physical_dose"], targetNode = resultOptimizationVolumeNode)
+    sitkUtils.PushVolumeToSlicer(result["physical_dose"].values, targetNode = resultOptimizationVolumeNode)
     try:
       resultOptimizationVolumeNodeName = planNode.GetOutputTotalDoseVolumeNode().GetName()
     except AttributeError:

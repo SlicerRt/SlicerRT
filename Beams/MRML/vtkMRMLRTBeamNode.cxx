@@ -94,6 +94,10 @@ void vtkMRMLRTBeamNode::WriteXML(ostream& of, int nIndent)
   vtkMRMLWriteXMLFloatMacro(CouchAngle, CouchAngle);
   vtkMRMLWriteXMLBooleanMacro(IsocenterPositionFlag, IsocenterPositionFlag);
   vtkMRMLWriteXMLVectorMacro(IsocenterPosition, IsocenterPosition, double, 3);
+  if (this->HasOptimizedFluence())
+  {
+    vtkMRMLWriteXMLStdFloatVectorMacro(OptimizedFluence, OptimizedFluence, std::vector<double>);
+  }
   //TODO: Add new dose influence matrix parameters here
   vtkMRMLWriteXMLEndMacro();
 }
@@ -122,6 +126,7 @@ void vtkMRMLRTBeamNode::ReadXMLAttributes(const char** atts)
   vtkMRMLReadXMLFloatMacro(CouchAngle, CouchAngle);
   vtkMRMLReadXMLBooleanMacro(IsocenterPositionFlag, IsocenterPositionFlag);
   vtkMRMLReadXMLVectorMacro(IsocenterPosition, IsocenterPosition, double, 3);
+  vtkMRMLReadXMLStdFloatVectorMacro(OptimizedFluence, OptimizedFluence, std::vector<double>);
   //TODO: Add new dose influence matrix parameters here
   vtkMRMLReadXMLEndMacro();
 }
@@ -260,6 +265,7 @@ void vtkMRMLRTBeamNode::PrintSelf(ostream& os, vtkIndent indent)
   vtkMRMLPrintVectorMacro(IsocenterPosition, double, 3);
   //TODO: Add new dose influence matrix parameters here (maybe not the sparse matrix itself, but its dimensions and spacing)
   vtkMRMLPrintEndMacro();
+  os << indent << "OptimizedFluence: " << this->OptimizedFluence.size() << " bixel weights\n";
 }
 
 //----------------------------------------------------------------------------
@@ -980,6 +986,9 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
   this->DoseInfluenceMatrix = DoseInfluenceMatrixType(numRows, numCols);
   this->DoseInfluenceMatrix.setFromTriplets(tripletList.begin(), tripletList.end());
 
+  // The fluence was optimized on the previous matrix, whose bixels may differ
+  this->RemoveOptimizedFluence();
+
   // Store dose grid dimensions and spacing on which the dose influence matrix is defined
   for (int i = 0; i < 3; ++i)
   {
@@ -1091,4 +1100,21 @@ vtkSmartPointer<vtkFieldData> vtkMRMLRTBeamNode::GetDoseInfluenceMatrixFieldData
   fieldData->AddArray(indptr);
 
   return fieldData;
+}
+
+//---------------------------------------------------------------------------
+void vtkMRMLRTBeamNode::SetOptimizedFluence(const std::vector<double>& fluence)
+{
+  if (fluence == this->OptimizedFluence)
+  {
+    return;
+  }
+  this->OptimizedFluence = fluence;
+  this->Modified();
+}
+
+//---------------------------------------------------------------------------
+void vtkMRMLRTBeamNode::RemoveOptimizedFluence()
+{
+  this->SetOptimizedFluence(std::vector<double>());
 }

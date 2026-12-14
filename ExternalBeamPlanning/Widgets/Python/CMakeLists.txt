@@ -1,5 +1,6 @@
 add_subdirectory(DoseEngines)
 add_subdirectory(PlanOptimizers)
+add_subdirectory(LeafSequencers)
 
 #-----------------------------------------------------------------------------
 set(Python_PYTHON_SCRIPTS

@@ -216,6 +216,11 @@ public:
   /// Set optimization engine name
   void SetPlanOptimizerName(const char* optimizerName);
 
+  /// Get leaf sequencer name
+  vtkGetStringMacro(LeafSequencerName);
+  /// Set leaf sequencer name
+  vtkSetStringMacro(LeafSequencerName);
+
   /// Get prescription dose per fraction (Gy)
   vtkGetMacro(RxDose, double);
   /// Set prescription dose per fraction (Gy)
@@ -315,6 +320,9 @@ protected:
 
   /// Name of the selected plan optimizer
   char* PlanOptimizerName{ nullptr };
+
+  /// Name of the selected leaf sequencer
+  char* LeafSequencerName{ nullptr };
 
   /// Allows user to specify dose volume resolution different from reference volume
   //TODO: Explain here why this is defined in the plan node as well as the beam node

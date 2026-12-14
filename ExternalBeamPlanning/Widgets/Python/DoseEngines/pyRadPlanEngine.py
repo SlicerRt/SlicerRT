@@ -181,7 +181,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     # TEMPORARY: use uniform fluence
     fluence = np.ones(dij.total_num_of_bixels)
     result = dij.compute_result_ct_grid(fluence)
-    totalDose = result["physical_dose"]
+    totalDose = result["physical_dose"].values
 
     planNode = beamNode.GetParentPlanNode()
     referenceVolumeNode = planNode.GetReferenceVolumeNode()

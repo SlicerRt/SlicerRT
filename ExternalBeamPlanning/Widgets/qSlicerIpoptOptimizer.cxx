@@ -56,7 +56,7 @@
 
 // Static constants
 const QString qSlicerIpoptOptimizer::NAME = "Interior Point Optimizer";
-const QString qSlicerIpoptOptimizer::SHORT_NAME = "ipopt";
+const QString qSlicerIpoptOptimizer::SHORT_NAME = "Ipopt";
 const bool qSlicerIpoptOptimizer::GPU_COMPATIBLE = false;
 const bool qSlicerIpoptOptimizer::ALLOW_KEYBOARD_CANCEL = false;
 const double qSlicerIpoptOptimizer::DEFAULT_ABS_OBJ_TOL = 1e10;  // in matRad this disables NLP-error acceptable sub-criterion
@@ -1342,7 +1342,17 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   resultOptimizationVolumeNode->SetAndObserveImageData(doseImg);
   resultOptimizationVolumeNode->SetIJKToRASMatrix(doseIJKToRAS);
   resultOptimizationVolumeNode->SetName(
-    (std::string(planNode->GetName()) + "_IpoptOptimizedDose").c_str());
+    (std::string(planNode->GetName()) + "_" + SHORT_NAME.toStdString() + "OptimizedDose").c_str());
+
+  // Store the weights of each beam, in the column order of the combined matrix
+  int beamColOffset = 0;
+  for (vtkMRMLRTBeamNode* beam : beams)
+  {
+    int numberOfColumns = static_cast<int>(beam->GetDoseInfluenceMatrix().cols());
+    beam->SetOptimizedFluence(std::vector<double>(
+      result.solution.begin() + beamColOffset, result.solution.begin() + beamColOffset + numberOfColumns));
+    beamColOffset += numberOfColumns;
+  }
 
   emit progressInfoUpdated(tr("IPOPT optimization complete."));
   return QString(); // empty = success

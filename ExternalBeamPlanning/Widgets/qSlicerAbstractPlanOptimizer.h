@@ -57,6 +57,8 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractPlanOpt
 public:
   /// Maximum Gray value for visualization window/level of the newly created dose volumes
   static double DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM;
+  /// Beam node attribute with the short name of the optimizer of the beam's optimized fluence \sa shortName
+  static const char* OPTIMIZED_FLUENCE_OPTIMIZER_ATTRIBUTE_NAME;
 
 public:
   typedef qSlicerAbstractPlanParameterEngine Superclass;
@@ -67,6 +69,8 @@ public:
 
   /// Get plan optimizer name
   QString name()const override;
+  /// Short name for node names, e.g. of a sequenced plan. The name without spaces by default.
+  virtual QString shortName()const;
   /// Set the name of the plan optimizer
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);
@@ -127,6 +131,7 @@ protected:
   /// Optimize for a plan. Called by \sa CalculateOptimization that performs actions generic
   /// to any plan optimizer before and after calculation.
   /// This is the method that needs to be implemented in each engine.
+  /// It also stores the optimized bixel weights of each beam with vtkMRMLRTBeamNode::SetOptimizedFluence.
   /// \param planNode Plan which is optimized.
   /// \param objectives List of objective nodes defining the objectives for the plan optimization
   /// \param resultOptimizationVolumeNode Output volume node for the result optimized dose. It is created by \sa optimizePlan
@@ -134,6 +139,9 @@ protected:
     vtkMRMLRTPlanNode* planNode,
     std::vector<vtkSmartPointer<vtkMRMLRTObjectiveNode>> objectives,
     vtkMRMLScalarVolumeNode* resultOptimizationVolumeNode ) = 0;
+
+  /// Log which beams got an optimized fluence, and warn if its size does not match the dose influence matrix
+  void logOptimizedFluence(const std::vector<vtkMRMLRTBeamNode*>& beams);
 
 protected:
   /// Name of the engine. Must be set in plan optimizer constructor

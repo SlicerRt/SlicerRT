@@ -279,6 +279,15 @@ public:
   /// Get dose influence matrix field data (to call from Python)
   vtkSmartPointer<vtkFieldData> GetDoseInfluenceMatrixFieldData();
 
+  /// Get the optimized fluence: one weight per dose influence matrix column (bixel)
+  std::vector<double> GetOptimizedFluence() { return this->OptimizedFluence; }
+  /// Set the optimized fluence. Set by the plan optimizers, cleared when the dose influence matrix changes
+  void SetOptimizedFluence(const std::vector<double>& fluence);
+  /// Remove the optimized fluence
+  void RemoveOptimizedFluence();
+  /// True if the beam has an optimized fluence
+  bool HasOptimizedFluence() { return !this->OptimizedFluence.empty(); }
+
 protected:
   /// Create beam model from beam parameters, supporting MLC leaves
   /// \param beamModelPolyData Output polydata. If none given then the beam node's own polydata is used
@@ -339,6 +348,9 @@ protected:
   int DoseGridDim[3]{ -1, -1, -1 };
   /// Dose grid spacing (on which the dose influence matrix is defined)
   double DoseGridSpacing[3]{ -1, -1, -1 };
+
+  /// Optimized bixel weights, in the column order of the dose influence matrix
+  std::vector<double> OptimizedFluence;
 
 protected:
 

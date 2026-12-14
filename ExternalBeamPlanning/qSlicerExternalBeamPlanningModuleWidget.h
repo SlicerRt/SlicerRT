@@ -115,6 +115,10 @@ protected slots:
   void PlanOptimizerChanged(const QString&);
   void optimizePlanClicked();
 
+  // Leaf sequencing
+  void leafSequencerChanged(const QString&);
+  void sequencePlanClicked();
+
   // Beams section
   void addBeamClicked();
   void removeBeamClicked();
@@ -130,6 +134,7 @@ protected slots:
   void onOptimizerProgressInfoUpdated(QString info);
   void onOptimizerLogMessageAdded(QString message);
   void onDoseEngineLogMessageAdded(QString message);
+  void onLeafSequencerProgressInfoUpdated(QString info);
 
 protected:
   /// Disable the module GUI while a calculation is running, except the given widgets of the running section
@@ -138,7 +143,7 @@ protected:
   void unlockWidgetsAfterRunning();
 
 protected slots:
-  /// Store a changed dose engine or optimizer setting in the plan
+  /// Store a changed dose engine, optimizer or leaf sequencer setting in the plan
   void planParameterChanged();
 
 protected:
@@ -150,6 +155,8 @@ protected:
   void updateDoseEngineSettings();
   /// Show the parameters of the plan's optimizer in the optimizer settings
   void updateOptimizerSettings();
+  /// Show the parameters of the plan's leaf sequencer in the sequencer settings
+  void updateLeafSequencerSettings();
   /// Populate radiation mode combobox from the modes of the registered dose engines
   void updateRadiationModes();
 
@@ -158,6 +165,9 @@ protected:
 
   // Populate optimization engine combobox
   void updatePlanOptimizers();
+
+  /// Populate leaf sequencer combobox from the registered sequencers
+  void updateLeafSequencers();
 
 protected:
   QScopedPointer<qSlicerExternalBeamPlanningModuleWidgetPrivate> d_ptr;
