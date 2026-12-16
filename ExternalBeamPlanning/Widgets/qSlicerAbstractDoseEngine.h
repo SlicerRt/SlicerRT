@@ -124,7 +124,8 @@ public:
   /// \return Error message. Empty string on success
   QString calculateDose(vtkMRMLRTBeamNode* beamNode);
 
-  /// Perform dose influence matrix calculation for a single beam
+  /// Perform dose influence matrix calculation for a single beam.
+  /// On success, stores how it was calculated on the beam \sa vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX
   /// \param Beam node for which the dose is calculated
   /// \return Error message. Empty string on success
   QString calculateDoseInfluenceMatrix(vtkMRMLRTBeamNode* beamNode);

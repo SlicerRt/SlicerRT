@@ -244,13 +244,16 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     # we use a coo matrix here as it is the most efficient way to get the matrix into slicer
     doseMatrix = coo_matrix(dij.physical_dose.flat[0])
 
+    # pyRadPlan centers the dose grid on the CT, so its origin differs from the CT origin
+    doseGridOrigin = dij.dose_grid.origin
     beamNode.SetDoseInfluenceMatrixFromTriplets(
       doseMatrix.shape[0], doseMatrix.shape[1],
       doseMatrix.row,
       doseMatrix.col,
       doseMatrix.data,
       dij.dose_grid.dimensions, #set dimensions of dose grid in beamNode for which the dose influence matrix is defined
-      dij.dose_grid.resolution_vector #set spacing of dose grid in beamNode for which the dose influence matrix is defined
+      dij.dose_grid.resolution_vector, #set spacing of dose grid in beamNode for which the dose influence matrix is defined
+      [-doseGridOrigin[0], -doseGridOrigin[1], doseGridOrigin[2]] #origin from pyRadPlan's LPS to Slicer's RAS (x and y flipped)
     )
     
     return str() #return empty string to indicate success

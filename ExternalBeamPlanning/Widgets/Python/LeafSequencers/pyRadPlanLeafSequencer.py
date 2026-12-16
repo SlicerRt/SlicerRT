@@ -4,7 +4,8 @@ import numpy as np
 import logging
 from LeafSequencers import *
 from slicer.i18n import tr as _
-from Python.PyRadPlanUtils import prepareBeamDoseInfluence, composeBeams, addDoseVolume, segmentBeamLimitingDevices
+from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
+  segmentBeamLimitingDevices)
 
 # Module logger, so messages can be forwarded to the log of the module
 logger = logging.getLogger(__name__)
@@ -103,10 +104,14 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
 
     # Beam geometry and dose influence data of each beam, in the order of the fluence
     beamNodes = _planBeams(planNode)
+    # CT and structures are the same for all beams of the plan
+    self.progressInfo("prepare CT and structures")
+    ct = prepareCt(beamNodes[0])
+    cst = prepareCst(beamNodes[0], ct)
     stfList, dijList, fluenceList = [], [], []
     for beamIndex, beamNode in enumerate(beamNodes):
       self.progressInfo(f"prepare beams ({beamIndex + 1}/{len(beamNodes)})")
-      ct, cst, pln, stf, dij = prepareBeamDoseInfluence(beamNode)
+      pln, stf, dij = prepareBeamDoseInfluence(beamNode, ct, cst)
       fluence = np.asarray(beamNode.GetOptimizedFluence(), dtype=float)
       if len(fluence) != stf.total_number_of_bixels:
         raise ValueError(f"The optimized fluence of beam '{beamNode.GetName()}' has {len(fluence)} bixel weights, "

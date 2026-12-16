@@ -3,7 +3,8 @@ import numpy as np
 import logging
 from PlanOptimizers import *
 from slicer.i18n import tr as _
-from Python.PyRadPlanUtils import prepareBeamDoseInfluence, composeBeams, addDoseVolume, createComputeControl
+from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
+  createComputeControl)
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -321,6 +322,13 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
       except:
         triedBeamIndex += 1
 
+    # CT and structures are the same for all beams of the plan
+    if not beamNames:
+      raise ValueError("The plan contains no beams")
+    firstBeamNode = planNode.GetBeamByName(beamNames[0])
+    ct = prepareCt(firstBeamNode)
+    cst = prepareCst(firstBeamNode, ct)
+
     # Get dij and stf of each beam
     dijList = []
     stfList = []
@@ -335,7 +343,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
       beamNode = planNode.GetBeamByName(beamName)
       logger.info(f"Processing beam: {beamName}")
-      ct, cst, pln, stf, dij = prepareBeamDoseInfluence(beamNode)
+      pln, stf, dij = prepareBeamDoseInfluence(beamNode, ct, cst)
       if dij is None:
         raise ValueError(f"No dose influence matrix for beam '{beamName}'. Calculate it first.")
 

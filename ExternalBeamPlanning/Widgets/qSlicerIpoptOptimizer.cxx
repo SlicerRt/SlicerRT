@@ -51,6 +51,7 @@
 #include <iostream>
 #include <regex>
 #include <cassert>
+#include <cmath>
 #include <numeric>
 #include <memory>
 
@@ -1060,9 +1061,21 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   }
   int numVoxels = doseGridDim[0] * doseGridDim[1] * doseGridDim[2];
 
+  // Origin of the dose grid, i.e. the center of its first voxel. Engines like pyRadPlan center a coarser
+  // grid on the CT, so it can differ from the CT origin by up to half a dose voxel.
+  double doseGridOrigin[3] = { 0.0, 0.0, 0.0 };
+  if (!useRefVolGrid && beams[0]->GetHasDoseGridOrigin())
+  {
+    beams[0]->GetDoseGridOrigin(doseGridOrigin);
+  }
+  else
+  {
+    refVol->GetOrigin(doseGridOrigin);
+  }
+
   // Build a temporary volume node representing the dose grid geometry so that
   // ExportSegmentsToLabelmapNode resamples segments to dose-grid resolution,
-  // not CT resolution.  Origin and direction are taken from the reference volume;
+  // not CT resolution.  Direction is taken from the reference volume; origin,
   // spacing and dims come from the beam's dose grid (or the ref vol when useRefVolGrid).
   vtkMRMLScene* scene = planNode->GetScene();
   vtkNew<vtkMRMLScalarVolumeNode> doseGridVolNode;
@@ -1074,7 +1087,6 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
     img->AllocateScalars(VTK_FLOAT, 1);
     doseGridVolNode->SetAndObserveImageData(img);
     doseGridVolNode->SetSpacing(doseGridSpacing);
-    doseGridVolNode->SetOrigin(refVol->GetOrigin());
 
     // Direction: same as refVol but scaled to dose grid spacing
     vtkNew<vtkMatrix4x4> refIJKToRAS;
@@ -1088,11 +1100,38 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
       for (int row = 0; row < 3; ++row)
         doseIJKToRAS->SetElement(row, col, refIJKToRAS->GetElement(row, col) * scale);
     }
+    for (int row = 0; row < 3; ++row)
+    {
+      doseIJKToRAS->SetElement(row, 3, doseGridOrigin[row]);
+    }
     doseGridVolNode->SetIJKToRASMatrix(doseIJKToRAS);
   }
 
   using SparseD = vtkMRMLRTBeamNode::DoseInfluenceMatrixType; // Eigen ColMajor sparse
   using Triplet = Eigen::Triplet<double>;
+
+  // True if the beam's matrix was calculated on the same dose grid as the first beam's
+  auto hasSameDoseGrid = [&beams](vtkMRMLRTBeamNode* beam)
+  {
+    int dim[3] = { 0, 0, 0 };
+    int firstDim[3] = { 0, 0, 0 };
+    beam->GetDoseGridDim(dim);
+    beams[0]->GetDoseGridDim(firstDim);
+    double spacing[3] = { 0.0, 0.0, 0.0 };
+    double firstSpacing[3] = { 0.0, 0.0, 0.0 };
+    beam->GetDoseGridSpacing(spacing);
+    beams[0]->GetDoseGridSpacing(firstSpacing);
+    if (beam->GetHasDoseGridOrigin() != beams[0]->GetHasDoseGridOrigin())
+      return false;
+    for (int i = 0; i < 3; ++i)
+    {
+      // Tolerance in mm
+      if (dim[i] != firstDim[i] || std::abs(spacing[i] - firstSpacing[i]) > 1e-3
+        || std::abs(beam->GetDoseGridOrigin()[i] - beams[0]->GetDoseGridOrigin()[i]) > 1e-3)
+        return false;
+    }
+    return true;
+  };
 
   std::vector<Triplet> triplets;
   int colOffset = 0;
@@ -1102,6 +1141,10 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
     if (Di.rows() == 0 || Di.cols() == 0)
       return tr("Dose influence matrix empty for beam '%1'. "
                      "Run dose calculation first.").arg(beam->GetName());
+    // Rows outside the dose grid would be written out of bounds
+    if (!hasSameDoseGrid(beam) || Di.rows() != numVoxels)
+      return tr("Dose influence matrix of beam '%1' has another dose grid than the plan. "
+                "Calculate the dose influence matrix again.").arg(beam->GetName());
     for (int k = 0; k < Di.outerSize(); ++k)
       for (SparseD::InnerIterator it(Di, k); it; ++it)
         triplets.emplace_back(static_cast<int>(it.row()),

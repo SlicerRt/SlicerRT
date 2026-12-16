@@ -49,6 +49,7 @@
 //------------------------------------------------------------------------------
 const char* vtkMRMLRTBeamNode::NEW_BEAM_NODE_NAME_PREFIX = "NewBeam_";
 const char* vtkMRMLRTBeamNode::BEAM_TRANSFORM_NODE_NAME_POSTFIX = "_BeamTransform";
+const char* vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX = "DoseInfluenceMatrix.";
 
 //------------------------------------------------------------------------------
 static const char* MLC_BOUNDARY_POSITION_REFERENCE_ROLE = "MLCBoundaryAndPositionRef";
@@ -971,7 +972,8 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
   DoseInfluenceMatrixIndexVector& columns,
   DoseInfluenceMatrixValueVector& values,
   int* doseGridDim,
-  double* doseGridSpacing
+  double* doseGridSpacing,
+  double* doseGridOrigin
 )
 {
   typedef Eigen::Triplet<double> T;
@@ -989,7 +991,18 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
   // The fluence was optimized on the previous matrix, whose bixels may differ
   this->RemoveOptimizedFluence();
 
-  // Store dose grid dimensions and spacing on which the dose influence matrix is defined
+  // Values stored with the previous matrix do not describe this one. The dose engine sets them again.
+  const std::string matrixPrefix = DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX;
+  for (const std::string& attributeName : this->GetAttributeNames())
+  {
+    if (attributeName.rfind(matrixPrefix, 0) == 0)
+    {
+      this->RemoveAttribute(attributeName.c_str());
+    }
+  }
+
+  // Store dose grid dimensions, spacing and origin on which the dose influence matrix is defined
+  this->HasDoseGridOrigin = (doseGridOrigin != nullptr);
   for (int i = 0; i < 3; ++i)
   {
     if (doseGridDim == nullptr)
@@ -1008,6 +1021,15 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
     else
     {
       this->DoseGridSpacing[i] = doseGridSpacing[i];
+    }
+
+    if (doseGridOrigin == nullptr)
+    {
+      this->DoseGridOrigin[i] = 0.0;
+    }
+    else
+    {
+      this->DoseGridOrigin[i] = doseGridOrigin[i];
     }
   }
 }
