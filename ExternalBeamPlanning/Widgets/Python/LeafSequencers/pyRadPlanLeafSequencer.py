@@ -5,7 +5,7 @@ import logging
 from LeafSequencers import *
 from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
-  segmentBeamLimitingDevices)
+  segmentBeamLimitingDevices, loadingPyRadPlan)
 
 # Module logger, so messages can be forwarded to the log of the module
 logger = logging.getLogger(__name__)
@@ -52,8 +52,12 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     """
     if self._optionsUpdated:
       return False
+    # Importing pyRadPlan's sequencing takes a few seconds, so only when sequencing is possible
+    if not planNode.GetInversePlanFlag():
+      return False
     try:
-      from pyRadPlan.sequencing.sequencer import get_available_sequencers
+      with loadingPyRadPlan("pyRadPlan.sequencing.sequencer"):
+        from pyRadPlan.sequencing.sequencer import get_available_sequencers
     except ImportError:
       return False  # pyRadPlan is not installed
     self._addAlgorithmParameter(list(get_available_sequencers("photons")))

@@ -4,7 +4,7 @@ import logging
 from PlanOptimizers import *
 from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
-  createComputeControl)
+  createComputeControl, loadingPyRadPlan)
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -94,8 +94,9 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     if self._optionsUpdated:
       return False
     try:
-      from pyRadPlan.optimization.problems import get_available_problems
-      from pyRadPlan.optimization.solvers import get_available_solvers
+      with loadingPyRadPlan("pyRadPlan.optimization.solvers"):
+        from pyRadPlan.optimization.problems import get_available_problems
+        from pyRadPlan.optimization.solvers import get_available_solvers
     except ImportError:
       return False  # pyRadPlan is not installed, the module disables the optimizer
 

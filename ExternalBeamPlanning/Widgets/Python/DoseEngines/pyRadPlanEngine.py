@@ -13,6 +13,7 @@ from Python.PyRadPlanUtils import (
   PyRadPlanProgressLogger,
   BodySegmentCreationCanceled,
   createComputeControl,
+  loadingPyRadPlan,
 )
 
 from slicer.i18n import tr as _
@@ -52,9 +53,10 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     if radiationMode == self._radiationMode:
       return False
     try:
-      from pyRadPlan.machines import get_available_machines, load_from_name
-      from pyRadPlan.dose.engines import get_available_engines
-      from pyRadPlan.plan import Plan
+      with loadingPyRadPlan("pyRadPlan.dose.engines"):
+        from pyRadPlan.machines import get_available_machines, load_from_name
+        from pyRadPlan.dose.engines import get_available_engines
+        from pyRadPlan.plan import Plan
     except ImportError:
       return False  # pyRadPlan is not installed, the module disables the dose engine
 

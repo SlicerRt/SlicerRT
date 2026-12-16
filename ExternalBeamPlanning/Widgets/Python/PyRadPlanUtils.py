@@ -1,12 +1,36 @@
 import numpy as np
 import logging
+import contextlib
+import sys
+import qt
 import slicer
 import sitkUtils
 import SimpleITK as sitk
 import vtkSegmentationCorePython as vtkSegmentationCore
+from slicer.i18n import tr as _
 
 # Module logger, so messages can be forwarded to the dose calculation and optimization logs
 logger = logging.getLogger(__name__)
+
+#------------------------------------------------------------------------------
+@contextlib.contextmanager
+def loadingPyRadPlan(moduleName):
+  """
+  Wait cursor and status bar message while a pyRadPlan module is imported for the first time,
+  which can take a few seconds. Nothing is shown if it is already imported.
+  """
+  if moduleName in sys.modules:
+    yield
+    return
+  # The import blocks the event loop, so the status bar is painted directly
+  if slicer.util.showStatusMessage(_("Loading pyRadPlan...")):
+    slicer.util.mainWindow().statusBar().repaint()
+  slicer.app.setOverrideCursor(qt.Qt.WaitCursor)
+  try:
+    yield
+  finally:
+    slicer.app.restoreOverrideCursor()
+    slicer.util.showStatusMessage("")
 
 #------------------------------------------------------------------------------
 class BodySegmentCreationCanceled(Exception):
