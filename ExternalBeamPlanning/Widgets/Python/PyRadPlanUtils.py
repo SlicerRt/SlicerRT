@@ -12,6 +12,9 @@ from slicer.i18n import tr as _
 # Module logger, so messages can be forwarded to the dose calculation and optimization logs
 logger = logging.getLogger(__name__)
 
+# Prefix of the beam attributes stored with the dose influence matrix (vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX)
+DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX = "DoseInfluenceMatrix."
+
 #------------------------------------------------------------------------------
 @contextlib.contextmanager
 def loadingPyRadPlan(moduleName):
@@ -108,7 +111,6 @@ def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
   from pyRadPlan.plan import create_pln
 
   planNode = beamNode.GetParentPlanNode()
-  matrixPrefix = "DoseInfluenceMatrix."  # vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX
   doseEngine = slicer.qSlicerDoseEnginePluginHandler().instance().doseEngineByName("pyRadPlan")
   if doseEngine is None:
     raise RuntimeError("The pyRadPlan dose engine is not registered. See the error log for why it could not be loaded.")
@@ -123,7 +125,7 @@ def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
 
     # Value stored with the matrix. A missing one is an error, so that the current value is never used instead.
     def storedValue(name):
-      value = beamNode.GetAttribute(matrixPrefix + name)
+      value = beamNode.GetAttribute(DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX + name)
       if value is None:
         raise ValueError(f"The value '{name}' of the dose influence matrix of beam '{beamNode.GetName()}' "
           "is not stored. Calculate the dose influence matrix again.")

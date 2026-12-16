@@ -5,7 +5,7 @@ import logging
 from LeafSequencers import *
 from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
-  segmentBeamLimitingDevices, loadingPyRadPlan)
+  segmentBeamLimitingDevices, loadingPyRadPlan, DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX)
 
 # Module logger, so messages can be forwarded to the log of the module
 logger = logging.getLogger(__name__)
@@ -43,6 +43,11 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
       _("Technique of the Xia algorithm."),
       ["reducing_levels", "sliding_window"], "reducing_levels")
     sequencer.setPlanParameterVisibility("xia_mode", "algorithm", ["xia"])
+    # The Generic machine of pyRadPlan has no MLC, so the leaf width is a setting
+    sequencer.addPlanParameterSpinBox("leaf_width", _("Leaf width (mm):"),
+      _("Width of the MLC leaves at the isocenter. Must be at least the bixel width of the dose influence matrix. "
+        "Wider leaves than bixels follow the optimized fluence less closely."),
+      1, 50, 5, 0.5, 1)
 
   #------------------------------------------------------------------------------
   def updatePlanParameters(self, planNode):
@@ -86,6 +91,18 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     rotatedBeams = [beamNode.GetName() for beamNode in _planBeams(planNode) if beamNode.GetCollimatorAngle() != 0.0]
     if rotatedBeams:
       return _("Leaf sequencing needs collimator angle 0. Set it for beams: {beams}").format(beams=", ".join(rotatedBeams))
+
+    # pyRadPlan cannot resolve leaves narrower than the bixels of the dose influence matrix
+    leafWidth = self.scriptedLeafSequencer.doublePlanParameter(planNode, "leaf_width")
+    bixelWidthName = DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX + "bixel_width"
+    bixelWidths = [float(beamNode.GetAttribute(bixelWidthName)) for beamNode in _planBeams(planNode)
+      if beamNode.GetAttribute(bixelWidthName) is not None]
+    if bixelWidths:
+      bixelWidth = max(bixelWidths)
+      if leafWidth < bixelWidth and not np.isclose(leafWidth, bixelWidth):
+        return _("The leaf width ({leafWidth:g} mm) is smaller than the bixel width of the dose influence matrix "
+          "({bixelWidth:g} mm). Set a leaf width of at least {bixelWidth:g} mm.").format(
+          leafWidth=leafWidth, bixelWidth=bixelWidth)
     return ""
 
   #------------------------------------------------------------------------------
@@ -138,7 +155,10 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     pyRadPlanSequencer.num_of_levels = sequencer.integerPlanParameter(planNode, "num_of_levels")
     if algorithm == "xia":
       pyRadPlanSequencer.mode = sequencer.planParameter(planNode, "xia_mode")
-    logger.info(f"Leaf sequencing with '{algorithm}', {pyRadPlanSequencer.num_of_levels} intensity levels")
+    # Replaces the MLC of the machine, if it has one
+    pyRadPlanSequencer.leaf_width = sequencer.doublePlanParameter(planNode, "leaf_width")
+    logger.info(f"Leaf sequencing with '{algorithm}', {pyRadPlanSequencer.num_of_levels} intensity levels, "
+      f"{pyRadPlanSequencer.leaf_width:g} mm leaves")
 
     self.progressInfo("sequence")
     result = pyRadPlanSequencer.sequence(PlanResult(fluence=np.concatenate(fluenceList)), stf, dij)
@@ -151,7 +171,7 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     optimizers = {beamNode.GetAttribute("OptimizedFluence.Optimizer") for beamNode in beamNodes}
     optimizerName = optimizers.pop() if len(optimizers) == 1 else None
     sequencedPlanName = (f"{planNode.GetName()}_{(optimizerName or '').replace(' ', '')}Sequenced_"
-      f"{algorithm}_{pyRadPlanSequencer.num_of_levels}levels")
+      f"{algorithm}_{pyRadPlanSequencer.num_of_levels}levels_{pyRadPlanSequencer.leaf_width:g}mmLeaves")
     sequencedPlanNode = _createSequencedPlan(planNode, beamNodes, result.sequence, sequencedPlanName)
     logger.info(f"Segments added as beams of plan '{sequencedPlanNode.GetName()}'")
 

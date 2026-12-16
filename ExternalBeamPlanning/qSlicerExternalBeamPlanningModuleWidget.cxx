@@ -2726,4 +2726,7 @@ void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
 
   // Update which settings are shown, e.g. the solver specific ones when the solver changes
   d->updatePlanParameterVisibility(*section, engine, planNode);
+
+  // A setting can decide whether the plan can be sequenced, e.g. the leaf width
+  this->updateCalculationButtonsState();
 }
