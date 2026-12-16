@@ -3,6 +3,7 @@ import logging
 import contextlib
 import sys
 import qt
+import vtk
 import slicer
 import sitkUtils
 import SimpleITK as sitk
@@ -230,6 +231,13 @@ def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
   }
 
   return create_pln(pln)
+
+#------------------------------------------------------------------------------
+def planBeams(planNode):
+  """Beam nodes of a plan."""
+  beams = vtk.vtkCollection()
+  planNode.GetBeams(beams)
+  return [beams.GetItemAsObject(index) for index in range(beams.GetNumberOfItems())]
 
 #------------------------------------------------------------------------------
 def prepareBeamDoseInfluence(beamNode, ct, cst):

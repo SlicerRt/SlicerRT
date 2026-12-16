@@ -5,7 +5,7 @@ import logging
 from LeafSequencers import *
 from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
-  segmentBeamLimitingDevices, loadingPyRadPlan, DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX)
+  planBeams, segmentBeamLimitingDevices, loadingPyRadPlan, DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX)
 
 # Module logger, so messages can be forwarded to the log of the module
 logger = logging.getLogger(__name__)
@@ -88,14 +88,14 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     if importlib.util.find_spec("pyRadPlan") is None:
       return _("pyRadPlan is not installed")
     # pyRadPlan sequences in its beam's eye view, which does not rotate with the collimator
-    rotatedBeams = [beamNode.GetName() for beamNode in _planBeams(planNode) if beamNode.GetCollimatorAngle() != 0.0]
+    rotatedBeams = [beamNode.GetName() for beamNode in planBeams(planNode) if beamNode.GetCollimatorAngle() != 0.0]
     if rotatedBeams:
       return _("Leaf sequencing needs collimator angle 0. Set it for beams: {beams}").format(beams=", ".join(rotatedBeams))
 
     # pyRadPlan cannot resolve leaves narrower than the bixels of the dose influence matrix
     leafWidth = self.scriptedLeafSequencer.doublePlanParameter(planNode, "leaf_width")
     bixelWidthName = DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX + "bixel_width"
-    bixelWidths = [float(beamNode.GetAttribute(bixelWidthName)) for beamNode in _planBeams(planNode)
+    bixelWidths = [float(beamNode.GetAttribute(bixelWidthName)) for beamNode in planBeams(planNode)
       if beamNode.GetAttribute(bixelWidthName) is not None]
     if bixelWidths:
       bixelWidth = max(bixelWidths)
@@ -124,7 +124,7 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     from pyRadPlan.sequencing.sequencer import get_available_sequencers
 
     # Beam geometry and dose influence data of each beam, in the order of the fluence
-    beamNodes = _planBeams(planNode)
+    beamNodes = planBeams(planNode)
     # CT and structures are the same for all beams of the plan
     self.progressInfo("prepare CT and structures")
     ct = prepareCt(beamNodes[0])
@@ -186,13 +186,6 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
         result["physical_dose_sequenced"].values)
     return ""
 
-
-#------------------------------------------------------------------------------
-def _planBeams(planNode):
-  """Beam nodes of a plan."""
-  beams = vtk.vtkCollection()
-  planNode.GetBeams(beams)
-  return [beams.GetItemAsObject(index) for index in range(beams.GetNumberOfItems())]
 
 #------------------------------------------------------------------------------
 def _createSequencedPlan(planNode, beamNodes, sequence, name):

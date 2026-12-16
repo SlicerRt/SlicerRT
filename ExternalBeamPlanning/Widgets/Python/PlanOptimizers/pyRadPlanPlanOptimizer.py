@@ -4,7 +4,7 @@ import logging
 from PlanOptimizers import *
 from slicer.i18n import tr as _
 from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
-  createComputeControl, loadingPyRadPlan)
+  planBeams, createComputeControl, loadingPyRadPlan)
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -311,46 +311,29 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     ############################ Get dose influence matrices from beam nodes #############################
     self.progressInfo("get dijs")
 
-    # Get beams in plan
-    numberOfBeams = planNode.GetNumberOfBeams()
-    beamNames = []
-    triedBeamIndex = 0
-    while (len(beamNames) < numberOfBeams):
-      try:
-        beam = planNode.GetBeamByNumber(triedBeamIndex)
-        beamNames.append(beam.GetName())
-        triedBeamIndex += 1
-      except:
-        triedBeamIndex += 1
-
     # CT and structures are the same for all beams of the plan
-    if not beamNames:
+    beamNodes = planBeams(planNode)
+    if not beamNodes:
       raise ValueError("The plan contains no beams")
-    firstBeamNode = planNode.GetBeamByName(beamNames[0])
-    ct = prepareCt(firstBeamNode)
-    cst = prepareCst(firstBeamNode, ct)
+    ct = prepareCt(beamNodes[0])
+    cst = prepareCst(beamNodes[0], ct)
 
     # Get dij and stf of each beam
     dijList = []
     stfList = []
-    beamNodes = []
-    beamIndex = 0
-    for beamName in beamNames:
+    for beamIndex, beamNode in enumerate(beamNodes):
 
-      beamIndex += 1
-      self.progressInfo("get dijs ("+ str(beamIndex) + "/" + str(numberOfBeams) + ")")
+      self.progressInfo("get dijs ("+ str(beamIndex + 1) + "/" + str(len(beamNodes)) + ")")
       if self.scriptedPlanOptimizer.isCancelRequested():
         return "Optimization stopped before the fluence optimization started (no result)"
 
-      beamNode = planNode.GetBeamByName(beamName)
-      logger.info(f"Processing beam: {beamName}")
+      logger.info(f"Processing beam: {beamNode.GetName()}")
       pln, stf, dij = prepareBeamDoseInfluence(beamNode, ct, cst)
       if dij is None:
-        raise ValueError(f"No dose influence matrix for beam '{beamName}'. Calculate it first.")
+        raise ValueError(f"No dose influence matrix for beam '{beamNode.GetName()}'. Calculate it first.")
 
       dijList.append(dij)
       stfList.append(stf)
-      beamNodes.append(beamNode)
 
     # Compose dij and stf from all beams
     stf, dij = composeBeams(stfList, dijList)
@@ -424,9 +407,9 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     self.progressInfo("visualize dose")
 
     # Dose of each beam
-    if (planNode.GetNumberOfBeams() > 1):
-      for i, beamName in enumerate(beamNames):
-        addDoseVolume(planNode, f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamName}',
+    if (len(beamNodes) > 1):
+      for i, beamNode in enumerate(beamNodes):
+        addDoseVolume(planNode, f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamNode.GetName()}',
           result.beam_quantities["physical_dose"][i].values)
 
     # Push total dose to volumeNode in Slicer, set name & overlay on CT
