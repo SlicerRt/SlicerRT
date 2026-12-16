@@ -175,6 +175,11 @@ class pyRadPlanLeafSequencer(AbstractScriptedLeafSequencer):
     sequencedPlanNode = _createSequencedPlan(planNode, beamNodes, result.sequence, sequencedPlanName)
     logger.info(f"Segments added as beams of plan '{sequencedPlanNode.GetName()}'")
 
+    # The segments have the angles of the original beams, so only the segments are shown
+    for beamNode in beamNodes:
+      beamNode.SetDisplayVisibility(False)
+    logger.info(f"Beams of plan '{planNode.GetName()}' hidden. They can be shown again in the Data module.")
+
     # Dose of the sequenced fluence from the dose influence matrix, to compare with the optimized dose
     if "physical_dose_sequenced" in result:
       addDoseVolume(sequencedPlanNode, f"{sequencedPlanNode.GetName()}_physicalDose",
