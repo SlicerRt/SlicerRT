@@ -47,6 +47,9 @@ public:
   explicit qSlicerIpoptOptimizer(QObject* parent = nullptr);
   ~qSlicerIpoptOptimizer() override;
 
+  /// Short name for node names \sa SHORT_NAME
+  QString shortName()const override { return SHORT_NAME; }
+
   static const QString NAME;
   static const QString SHORT_NAME;
   static const bool GPU_COMPATIBLE;

@@ -1,9 +1,10 @@
 import slicer
 import numpy as np
 import logging
-from scipy.sparse import csc_matrix
 from PlanOptimizers import *
-from Python.PyRadPlanUtils import prepareCt, prepareCst, preparePln, createComputeControl
+from slicer.i18n import tr as _
+from Python.PyRadPlanUtils import (prepareCt, prepareCst, prepareBeamDoseInfluence, composeBeams, addDoseVolume,
+  planBeams, createComputeControl, loadingPyRadPlan)
 
 # Module logger, so messages can be forwarded to the optimization log
 logger = logging.getLogger(__name__)
@@ -22,6 +23,120 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     AbstractScriptedPlanOptimizer.__init__(self, scriptedEngine)
     self._logHandler = None
     self._logIterations = False
+    # Problem and solver lists filled from pyRadPlan (see updatePlanParameters)
+    self._optionsUpdated = False
+    self._defineParameters()
+
+  #------------------------------------------------------------------------------
+  def _defineParameters(self):
+    """
+    Settings shown in the module, with the defaults of pyRadPlan 0.9.
+    Importing pyRadPlan at startup is slow, so the problem and solver lists are filled from
+    pyRadPlan only when the settings are first shown (see updatePlanParameters).
+    """
+
+    optimizer = self.scriptedPlanOptimizer
+    optimizer.addPlanParameterComboBox("problem", _("Planning problem:"),
+      _("Planning problem optimized by pyRadPlan. nonlin_fluence optimizes the beamlet weights for the objectives."),
+      ["nonlin_fluence"], "nonlin_fluence")
+    optimizer.addPlanParameterComboBox("solver", _("Solver:"),
+      _("Solver used by pyRadPlan. ipax and scipy are installed with pyRadPlan, ipopt needs the separately installed ipyopt package."),
+      ["ipopt", "ipax", "scipy"], "ipopt")
+    optimizer.addPlanParameterSpinBox("max_iter", _("Max iterations:"),
+      _("Maximum number of solver iterations."),
+      1, 1000000, 500, 10, 0)
+    optimizer.addPlanParameterSpinBox("max_time", _("Max time (s):"),
+      _("Maximum time of the optimization in seconds (CPU time for ipopt)."),
+      1, 86400, 3600, 60, 0)
+
+    # Solver specific settings
+    optimizer.addPlanParameterComboBox("scipy_method", _("SciPy method:"),
+      _("Minimization method of the scipy solver."),
+      ["L-BFGS-B", "TNC", "SLSQP", "trust-constr", "Powell", "Nelder-Mead", "COBYLA", "COBYQA"], "L-BFGS-B")
+    optimizer.addPlanParameterNumber("scipy_tol", _("SciPy tolerance:"),
+      _("Objective tolerance of the scipy solver (abs_obj_tol, passed to scipy.optimize.minimize as tol)."),
+      1e-5)
+    optimizer.addPlanParameterNumber("ipopt_tol", _("IPOPT tolerance:"),
+      _("Convergence tolerance of the ipopt solver (tol). It stops when the error in the optimality conditions is below this value."),
+      1e-10)
+    optimizer.addPlanParameterNumber("ipopt_acceptable_tol", _("IPOPT acceptable tolerance:"),
+      _("Acceptable convergence tolerance of the ipopt solver (abs_obj_tol, passed to ipopt as acceptable_tol)."),
+      1e-6)
+    optimizer.addPlanParameterSpinBox("ipopt_acceptable_iter", _("IPOPT acceptable iterations:"),
+      _("Number of consecutive iterations that must meet the acceptable tolerance before the ipopt solver stops (acceptable_iter)."),
+      1, 1000, 5, 1, 0)
+    optimizer.addPlanParameterComboBox("ipopt_mu_strategy", _("IPOPT mu strategy:"),
+      _("How the ipopt solver lowers its barrier parameter during the optimization (mu_strategy). \"adaptive\" adjusts it in every iteration, \"monotone\" lowers it step by step."),
+      ["adaptive", "monotone"], "adaptive")
+    # Only "limited-memory": pyRadPlan 0.9 gives ipopt no exact Hessian, so "exact" would silently fall
+    # back to "limited-memory". It may be added again once pyRadPlan provides one.
+    optimizer.addPlanParameterComboBox("ipopt_hessian_approximation", _("IPOPT Hessian approximation:"),
+      _("Approximation of the second derivatives used by the ipopt solver (hessian_approximation). pyRadPlan provides no exact second derivatives, so only \"limited-memory\" is available."),
+      ["limited-memory"], "limited-memory")
+    optimizer.addPlanParameterSpinBox("ipopt_limited_memory_max_history", _("IPOPT L-BFGS history size:"),
+      _("Number of past iterations the ipopt solver uses to approximate the second derivatives (limited_memory_max_history)."),
+      1, 100, 20, 1, 0)
+
+    # Show the solver specific settings only for the selected solver
+    for name in ("scipy_tol", "scipy_method"):
+      optimizer.setPlanParameterVisibility(name, "solver", ["scipy"])
+    for name in ("ipopt_tol", "ipopt_acceptable_tol", "ipopt_acceptable_iter", "ipopt_mu_strategy",
+                 "ipopt_hessian_approximation", "ipopt_limited_memory_max_history"):
+      optimizer.setPlanParameterVisibility(name, "solver", ["ipopt"])
+
+  #------------------------------------------------------------------------------
+  def updatePlanParameters(self, planNode):
+    """
+    Fill the problem and solver lists from the installed pyRadPlan, once per session.
+    Called by the module each time it updates the settings. Returns True if the settings changed.
+    """
+
+    if self._optionsUpdated:
+      return False
+    try:
+      with loadingPyRadPlan("pyRadPlan.optimization.solvers"):
+        from pyRadPlan.optimization.problems import get_available_problems
+        from pyRadPlan.optimization.solvers import get_available_solvers
+    except ImportError:
+      return False  # pyRadPlan is not installed, the module disables the optimizer
+
+    optimizer = self.scriptedPlanOptimizer
+    optimizer.setPlanParameterComboBoxOptions("problem", list(get_available_problems()))
+    optimizer.setPlanParameterComboBoxOptions("solver", list(get_available_solvers()))
+
+    # Set only once the options are filled, so that a failure is retried on the next call
+    self._optionsUpdated = True
+    return True
+
+  #------------------------------------------------------------------------------
+  def _configureOptimization(self, planNode, pln):
+    """
+    Set the planning problem, the solver and its settings from the plan's optimizer settings.
+    """
+
+    optimizer = self.scriptedPlanOptimizer
+    pln.prop_opt["problem"] = optimizer.planParameter(planNode, "problem")
+    solver = optimizer.planParameter(planNode, "solver")
+    solverConfig = {
+      "name": solver,
+      "max_iter": optimizer.integerPlanParameter(planNode, "max_iter"),
+      "max_time": optimizer.doublePlanParameter(planNode, "max_time"),
+    }
+    # ipax does not use abs_obj_tol
+    if solver == "scipy":
+      solverConfig["abs_obj_tol"] = optimizer.doublePlanParameter(planNode, "scipy_tol")
+      solverConfig["method"] = optimizer.planParameter(planNode, "scipy_method")
+    elif solver == "ipopt":
+      solverConfig["abs_obj_tol"] = optimizer.doublePlanParameter(planNode, "ipopt_acceptable_tol")
+      solverConfig["options"] = {
+        "tol": optimizer.doublePlanParameter(planNode, "ipopt_tol"),
+        "acceptable_iter": optimizer.integerPlanParameter(planNode, "ipopt_acceptable_iter"),
+        "mu_strategy": optimizer.planParameter(planNode, "ipopt_mu_strategy"),
+        "hessian_approximation": optimizer.planParameter(planNode, "ipopt_hessian_approximation"),
+        "limited_memory_max_history": optimizer.integerPlanParameter(planNode, "ipopt_limited_memory_max_history"),
+      }
+    pln.prop_opt["solver"] = solverConfig
+    logger.info(f"Planning problem: {pln.prop_opt['problem']}, solver settings: {solverConfig}")
 
   #------------------------------------------------------------------------------
   def setAvailableObjectives(self):
@@ -34,7 +149,12 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     availableObjectivesDict = {}
 
     for objName, objClass in get_available_objectives().items():
-      objInstance = objClass()
+      try:
+        objInstance = objClass()
+      except Exception as e:
+        # E.g. outcome model objectives, which need a model
+        logger.info(f"Objective '{objName}' is not offered, as it has no default parameters: {e}")
+        continue
       parameterDict = {}
       parameterNames = objInstance.parameter_names
       parameterDefaultValues = objInstance.parameters
@@ -96,7 +216,7 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
   @staticmethod
   def _checkSolver(pln):
     """
-    Log which solver pyRadPlan uses.
+    Log which solver pyRadPlan uses. Raises an error if it is not available.
     Returns True if the solver does not log its iterations itself.
     """
 
@@ -110,13 +230,10 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
 
     solverName = solverConfig.get("name")
     if solverName not in availableSolvers:
-      # pyRadPlan falls back to the first available solver
-      fallbackSolver = availableSolvers[0] if availableSolvers else None
-      logger.warning(f"Solver '{solverName}' is not available (available: {availableSolvers}). "
-                     f"pyRadPlan will use '{fallbackSolver}' instead.")
-      solverName = fallbackSolver
-    else:
-      logger.info(f"Using solver '{solverName}' (available: {availableSolvers})")
+      # pyRadPlan only falls back to another solver if none is set in the plan
+      raise ValueError(f"Solver '{solverName}' is not available (available: {availableSolvers}). "
+                       "Select another solver in the optimizer settings.")
+    logger.info(f"Using solver '{solverName}' (available: {availableSolvers})")
 
     # Only SciPy logs its iterations itself. IPOPT prints them to the console, which is not visible
     # in Slicer, and its output_mode "logging" is not used, as it can freeze Slicer on Windows.
@@ -126,12 +243,8 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
   def _optimizePlan(self, planNode, objectives, resultOptimizationVolumeNode):
     import sitkUtils
     import SimpleITK as sitk
-    from pyRadPlan import (
-      generate_stf,
-      fluence_optimization,
-    )
+    from pyRadPlan import fluence_optimization
     from pyRadPlan.core import observe_reports, observe_control
-    from pyRadPlan.dij import Dij, compose_beam_dijs
     from pyRadPlan.optimization.objectives import get_objective
 
 
@@ -198,72 +311,32 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     ############################ Get dose influence matrices from beam nodes #############################
     self.progressInfo("get dijs")
 
-    # Get beams in plan
-    numberOfBeams = planNode.GetNumberOfBeams()
-    beamNames = []
-    triedBeamIndex = 0
-    while (len(beamNames) < numberOfBeams):
-      try:
-        beam = planNode.GetBeamByNumber(triedBeamIndex)
-        beamNames.append(beam.GetName())
-        triedBeamIndex += 1
-      except:
-        triedBeamIndex += 1
+    # CT and structures are the same for all beams of the plan
+    beamNodes = planBeams(planNode)
+    if not beamNodes:
+      raise ValueError("The plan contains no beams")
+    ct = prepareCt(beamNodes[0])
+    cst = prepareCst(beamNodes[0], ct)
 
-    # Get dij of each beam
+    # Get dij and stf of each beam
     dijList = []
-    beamIndex = 0
-    for beamName in beamNames:
+    stfList = []
+    for beamIndex, beamNode in enumerate(beamNodes):
 
-      beamIndex += 1
-      self.progressInfo("get dijs ("+ str(beamIndex) + "/" + str(numberOfBeams) + ")")
+      self.progressInfo("get dijs ("+ str(beamIndex + 1) + "/" + str(len(beamNodes)) + ")")
       if self.scriptedPlanOptimizer.isCancelRequested():
         return "Optimization stopped before the fluence optimization started (no result)"
 
-      beamNode = planNode.GetBeamByName(beamName)
-      logger.info(f"Processing beam: {beamName}")
-
-      # Prepare the ct
-      ct = prepareCt(beamNode)
-
-      # Prepare the cst
-      cst = prepareCst(beamNode, ct)
-
-      # Prepare the plan configuration
-      pln = preparePln(beamNode, ct, doseGridFromBeamNode=True)
-
-      # Generate Steering Geometry ("stf")
-      stf = generate_stf(ct, cst, pln)
-
-      # Get Dose Influence Matrix (coo_matrix)
-      fieldData = beamNode.GetDoseInfluenceMatrixFieldData()
-      data = np.array(fieldData.GetArray('Data'), dtype=np.float32)
-      indices = np.array(fieldData.GetArray('Indices'), dtype=np.int32)
-      indptr = np.array(fieldData.GetArray('Indptr'), dtype=np.int32)
-
-      # Convert to csc_matrix
-      numOfCols = len(indptr) - 1
-      numberOfVoxels = pln.prop_dose_calc['dose_grid'].num_voxels
-      doseInfluenceMatrix = csc_matrix((data, indices, indptr), shape=(numberOfVoxels, numOfCols))
-
-      # Create Dij object
-      dij = Dij(
-        dose_grid=pln.prop_dose_calc['dose_grid'],
-        ct_grid=ct.grid,
-        physical_dose=doseInfluenceMatrix,
-        num_of_beams = 1,
-        beam_num=stf.bixel_beam_index_map,
-        ray_num=stf.bixel_ray_index_per_beam_map,
-        bixel_num=stf.bixel_index_per_beam_map
-      )
+      logger.info(f"Processing beam: {beamNode.GetName()}")
+      pln, stf, dij = prepareBeamDoseInfluence(beamNode, ct, cst)
+      if dij is None:
+        raise ValueError(f"No dose influence matrix for beam '{beamNode.GetName()}'. Calculate it first.")
 
       dijList.append(dij)
+      stfList.append(stf)
 
-    # Compose dij from all beams
-    if len(dijList) > 1:
-      dij = compose_beam_dijs(dijList)
-    else:
-      dij = dijList[0]
+    # Compose dij and stf from all beams
+    stf, dij = composeBeams(stfList, dijList)
 
 
     ########################### Update overlap priorities & objectives in cst ############################
@@ -303,12 +376,14 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     self.progressInfo("optimize fluence")
     logger.info("Starting fluence optimization")
 
+    self._configureOptimization(planNode, pln)
     self._logIterations = self._checkSolver(pln)
 
     # When stopping is requested, the solver returns its current fluence at the next iteration
     optInfo = {}
     with observe_reports(self._onPyRadPlanReport), observe_control(createComputeControl(self.scriptedPlanOptimizer)):
-      fluence = fluence_optimization(ct, cst, stf, dij, pln, opt_info=optInfo)
+      optimizationResult = fluence_optimization(ct, cst, stf, dij, pln, opt_info=optInfo)
+    fluence = optimizationResult.fluence
 
     resultInfo = optInfo.get('result_info', {})
     logger.info(f"Fluence optimization finished: {resultInfo}")
@@ -317,6 +392,13 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
         return "Optimization stopped before the first solver iteration (no result)"
       logger.info("Fluence optimization stopped by the user. The best result so far is used.")
 
+    # Store the bixel weights of each beam, in the column order of its dose influence matrix
+    columnOffset = 0
+    for beamNode in beamNodes:
+      numberOfColumns = beamNode.GetDoseInfluenceMatrixColumnCount()
+      beamNode.SetOptimizedFluence(np.asarray(fluence[columnOffset:columnOffset + numberOfColumns], dtype=float).tolist())
+      columnOffset += numberOfColumns
+
     # Result
     result = dij.compute_result_ct_grid(fluence)
 
@@ -324,40 +406,14 @@ class pyRadPlanPlanOptimizer(AbstractScriptedPlanOptimizer):
     ##################################### Visualize dose in Slicer #######################################
     self.progressInfo("visualize dose")
 
-    # Get global variables for dose volume node naming and hierarchy placement
-    shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
-    planItemID = shNode.GetItemByDataNode(planNode)
-    rxDose = planNode.GetRxDose()
-
-    # Get dose for each and beam
-    if (planNode.GetNumberOfBeams() > 1):
-      for i, beamName in enumerate(beamNames):
-        # Create a new volume node for each beam
-        beamDoseVolumeNodeName = f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamName}'
-        beamDoseVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", beamDoseVolumeNodeName)
-        displayNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeDisplayNode")
-        beamDoseVolumeNode.SetAndObserveDisplayNodeID(displayNode.GetID())
-        sitkUtils.PushVolumeToSlicer(result['physical_dose_beam'][i], beamDoseVolumeNode)
-
-        # Place under the plan in the hierarchy
-        itemID = shNode.GetItemByDataNode(beamDoseVolumeNode)
-        shNode.SetItemParent(itemID, planItemID)
-
-        # Tag & trigger re-evaluation as dose volume
-        shNode.SetItemAttribute(itemID, 'DoseUnitName', "Gy")
-        shNode.SetItemAttribute(itemID, 'DoseUnitValue', "1.0")
-        beamDoseVolumeNode.SetAttribute("DicomRtImport.DoseVolume", "1")
-        shNode.RequestOwnerPluginSearch(itemID)
-        shNode.ItemModified(itemID)
-
-        # Set colormap
-        displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeDose_ColorTable_Relative")
-        displayNode.AutoWindowLevelOn()
-        displayNode.SetLowerThreshold(0.05*rxDose)
-        displayNode.ApplyThresholdOn()
+    # Dose of each beam
+    if (len(beamNodes) > 1):
+      for i, beamNode in enumerate(beamNodes):
+        addDoseVolume(planNode, f'{planNode.GetName()}_pyRadPlanOptimized_physicalDose_{beamNode.GetName()}',
+          result.beam_quantities["physical_dose"][i].values)
 
     # Push total dose to volumeNode in Slicer, set name & overlay on CT
-    sitkUtils.PushVolumeToSlicer(result["physical_dose"], targetNode = resultOptimizationVolumeNode)
+    sitkUtils.PushVolumeToSlicer(result["physical_dose"].values, targetNode = resultOptimizationVolumeNode)
     try:
       resultOptimizationVolumeNodeName = planNode.GetOutputTotalDoseVolumeNode().GetName()
     except AttributeError:

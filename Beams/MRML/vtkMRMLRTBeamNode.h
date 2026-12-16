@@ -53,6 +53,11 @@ class VTK_SLICER_BEAMS_MODULE_MRML_EXPORT vtkMRMLRTBeamNode : public vtkMRMLMode
 public:
   static const char* NEW_BEAM_NODE_NAME_PREFIX;
   static const char* BEAM_TRANSFORM_NODE_NAME_POSTFIX;
+  /// Prefix of the attributes that store how the dose influence matrix was calculated, set by the dose engine:
+  /// DoseEngine (name), RadiationMode, Isocenter (RAS, "x y z"), GantryAngle, CouchAngle (degrees) and the
+  /// dose engine settings of the plan under their parameter name (e.g. "DoseInfluenceMatrix.bixel_width").
+  /// Removed when the matrix is set. \sa SetDoseInfluenceMatrixFromTriplets
+  static const char* DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX;
 
   enum
   {
@@ -257,14 +262,21 @@ public:
   /// Set dose grid spacing (on which the dose influence matrix is defined)
   vtkSetVector3Macro(DoseGridSpacing, double);
 
-  /// Set dose influence matrix from triplets (optional setting of corresponding dose grid dimensions and spacing)
+  /// Get dose grid origin in RAS (on which the dose influence matrix is defined) \sa HasDoseGridOrigin
+  vtkGetVector3Macro(DoseGridOrigin, double);
+  /// Whether the dose engine set the dose grid origin. Otherwise the origin of the reference volume is assumed.
+  vtkGetMacro(HasDoseGridOrigin, bool);
+
+  /// Set dose influence matrix from triplets (optional setting of corresponding dose grid dimensions, spacing and origin in RAS).
+  /// Removes the optimized fluence and the attributes of the previous matrix \sa DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX
   void SetDoseInfluenceMatrixFromTriplets(
     int numRows, int numCols,
     DoseInfluenceMatrixIndexVector& rows,
     DoseInfluenceMatrixIndexVector& columns,
     DoseInfluenceMatrixValueVector& values,
     int* doseGridDim = nullptr,
-    double* doseGridSpacing = nullptr
+    double* doseGridSpacing = nullptr,
+    double* doseGridOrigin = nullptr
   );
   /// Get dose influence matrix as triplets
   vtkSmartPointer<vtkDoubleArray> GetDoseInfluenceMatrixTriplets();
@@ -278,6 +290,15 @@ public:
 
   /// Get dose influence matrix field data (to call from Python)
   vtkSmartPointer<vtkFieldData> GetDoseInfluenceMatrixFieldData();
+
+  /// Get the optimized fluence: one weight per dose influence matrix column (bixel)
+  std::vector<double> GetOptimizedFluence() { return this->OptimizedFluence; }
+  /// Set the optimized fluence. Set by the plan optimizers, cleared when the dose influence matrix changes
+  void SetOptimizedFluence(const std::vector<double>& fluence);
+  /// Remove the optimized fluence
+  void RemoveOptimizedFluence();
+  /// True if the beam has an optimized fluence
+  bool HasOptimizedFluence() { return !this->OptimizedFluence.empty(); }
 
 protected:
   /// Create beam model from beam parameters, supporting MLC leaves
@@ -339,6 +360,13 @@ protected:
   int DoseGridDim[3]{ -1, -1, -1 };
   /// Dose grid spacing (on which the dose influence matrix is defined)
   double DoseGridSpacing[3]{ -1, -1, -1 };
+  /// Dose grid origin in RAS (on which the dose influence matrix is defined)
+  double DoseGridOrigin[3]{ 0.0, 0.0, 0.0 };
+  /// Whether DoseGridOrigin was set with the dose influence matrix
+  bool HasDoseGridOrigin{ false };
+
+  /// Optimized bixel weights, in the column order of the dose influence matrix
+  std::vector<double> OptimizedFluence;
 
 protected:
 

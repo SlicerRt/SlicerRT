@@ -1,0 +1,22 @@
+import slicer
+from .AbstractScriptedLeafSequencer import *
+
+# Add leaf sequencer name to the list of scripted sequencers.
+# ExternalBeamPlanning module will instantiate the sequencer class and register it
+try:
+  slicer.modules.leafSequencerNames
+except AttributeError:
+  slicer.modules.leafSequencerNames = []
+
+import importlib
+import traceback
+leafSequencerNames = [
+  "pyRadPlanLeafSequencer"
+  ]
+print(f'Registering leaf sequencers: {leafSequencerNames}')
+for sequencerName in leafSequencerNames:
+  try:
+    importlib.import_module(f'LeafSequencers.{sequencerName}')
+    slicer.modules.leafSequencerNames.extend([sequencerName])
+  except Exception:
+    print('ERROR: ' + traceback.format_exc())

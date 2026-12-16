@@ -1,12 +1,40 @@
 import numpy as np
 import logging
+import contextlib
+import sys
+import qt
+import vtk
 import slicer
 import sitkUtils
 import SimpleITK as sitk
 import vtkSegmentationCorePython as vtkSegmentationCore
+from slicer.i18n import tr as _
 
 # Module logger, so messages can be forwarded to the dose calculation and optimization logs
 logger = logging.getLogger(__name__)
+
+# Prefix of the beam attributes stored with the dose influence matrix (vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX)
+DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX = "DoseInfluenceMatrix."
+
+#------------------------------------------------------------------------------
+@contextlib.contextmanager
+def loadingPyRadPlan(moduleName):
+  """
+  Wait cursor and status bar message while a pyRadPlan module is imported for the first time,
+  which can take a few seconds. Nothing is shown if it is already imported.
+  """
+  if moduleName in sys.modules:
+    yield
+    return
+  # The import blocks the event loop, so the status bar is painted directly
+  if slicer.util.showStatusMessage(_("Loading pyRadPlan...")):
+    slicer.util.mainWindow().statusBar().repaint()
+  slicer.app.setOverrideCursor(qt.Qt.WaitCursor)
+  try:
+    yield
+  finally:
+    slicer.app.restoreOverrideCursor()
+    slicer.util.showStatusMessage("")
 
 #------------------------------------------------------------------------------
 class BodySegmentCreationCanceled(Exception):
@@ -69,74 +97,244 @@ def prepareCst(beamNode, ct, needBody=False):
   return validate_cst(cst)
 
 #------------------------------------------------------------------------------
-def preparePln(beamNode, ct, doseGridFromBeamNode=False):
+def _formatPosition(values):
+  """Three values in mm for the log."""
+  return "(" + ", ".join(f"{value:.1f}" for value in values) + ") mm"
+
+#------------------------------------------------------------------------------
+def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
+  """
+  pln of a beam. With fromDoseInfluenceMatrix, the isocenter, gantry and couch angle, dose grid and dose
+  engine settings are those stored with the beam's dose influence matrix, so the bixels match its columns
+  even if the plan changed since. Values that differ from the plan are logged. The radiation mode must be
+  the plan's.
+  """
   from pyRadPlan.plan import create_pln
-  
-  # Get isocenter position in RAS coordinates from Slicer
+
   planNode = beamNode.GetParentPlanNode()
-  referenceVolumeNode = planNode.GetReferenceVolumeNode()
+  doseEngine = slicer.qSlicerDoseEnginePluginHandler().instance().doseEngineByName("pyRadPlan")
+  if doseEngine is None:
+    raise RuntimeError("The pyRadPlan dose engine is not registered. See the error log for why it could not be loaded.")
+  # Settings of the plan's radiation mode
+  doseEngine.self().updatePlanParameters(planNode)
+
+  if fromDoseInfluenceMatrix:
+    # Log where the plan changed since the matrix was calculated, as the values of the matrix are used
+    def logDifference(name, matrixValue, planValue):
+      logger.info(f"Beam '{beamNode.GetName()}': the dose influence matrix was calculated with {name} {matrixValue}, "
+        f"the plan now has {planValue}. The values of the matrix are used.")
+
+    # Value stored with the matrix. A missing one is an error, so that the current value is never used instead.
+    def storedValue(name):
+      value = beamNode.GetAttribute(DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX + name)
+      if value is None:
+        raise ValueError(f"The value '{name}' of the dose influence matrix of beam '{beamNode.GetName()}' "
+          "is not stored. Calculate the dose influence matrix again.")
+      return value
+
+    def setting(name):
+      value = storedValue(name)
+      planValue = doseEngine.planParameter(planNode, name)
+      # Numbers are compared as numbers, as their text can differ (e.g. "5" and "5.0")
+      try:
+        isSame = np.isclose(float(value), float(planValue))
+      except ValueError:
+        isSame = (value == planValue)
+      if not isSame:
+        logDifference(name, value, planValue)
+      return value
+
+    matrixEngine = storedValue("DoseEngine")
+
+    # pyRadPlan recreates its stf to know which bixel each matrix column is, which only matches pyRadPlan matrices.
+    # TODO: Remove once the matrix stores an engine-independent description of its columns (bixels)
+    if matrixEngine != "pyRadPlan":
+      raise ValueError(f"The dose influence matrix of beam '{beamNode.GetName()}' was calculated with the dose engine "
+        f"'{matrixEngine}'. pyRadPlan can only use matrices of the pyRadPlan dose engine.")
+
+    # Another radiation mode makes a different plan, so the matrix cannot be used for it
+    radiationMode = storedValue("RadiationMode")
+    if radiationMode != planNode.GetRadiationMode():
+      raise ValueError(f"The dose influence matrix of beam '{beamNode.GetName()}' was calculated for the radiation mode "
+        f"'{radiationMode}', the plan now has '{planNode.GetRadiationMode()}'. Calculate the dose influence matrix again.")
+
+    isocenter = [float(value) for value in storedValue("Isocenter").split()]
+    planIsocenter = [0.0] * 3
+    planNode.GetIsocenterPosition(planIsocenter)
+    if not np.allclose(isocenter, planIsocenter, atol=1e-3):
+      logDifference("isocenter", _formatPosition(isocenter), _formatPosition(planIsocenter))
+
+    gantryAngle = float(storedValue("GantryAngle"))
+    if not np.isclose(gantryAngle, beamNode.GetGantryAngle()):
+      logDifference("gantry angle", f"{gantryAngle:g} degrees", f"{beamNode.GetGantryAngle():g} degrees")
+    couchAngle = float(storedValue("CouchAngle"))
+    if not np.isclose(couchAngle, beamNode.GetCouchAngle()):
+      logDifference("couch angle", f"{couchAngle:g} degrees", f"{beamNode.GetCouchAngle():g} degrees")
+  else:
+    def setting(name):
+      return doseEngine.planParameter(planNode, name)
+
+    radiationMode = planNode.GetRadiationMode()
+    isocenter = [0.0] * 3
+    planNode.GetIsocenterPosition(isocenter)
+    gantryAngle = beamNode.GetGantryAngle()
+    couchAngle = beamNode.GetCouchAngle()
+
+  # Isocenter from RAS to the coordinates of pyRadPlan
   ijkToRASDirections = np.eye(3)
-  referenceVolumeNode.GetIJKToRASDirections(ijkToRASDirections)
-  isocenter = [0]*3
-  planNode.GetIsocenterPosition(isocenter)
+  planNode.GetReferenceVolumeNode().GetIJKToRASDirections(ijkToRASDirections)
   isocenter = ijkToRASDirections @ np.array(isocenter)
 
-  # Get dose grid by resampling ct grid to resolution defined in beamNode or planNode
-  if doseGridFromBeamNode:
-    # Get dose grid specs saved in beamNode (corresponding to saved dose influence matrix)
-    doseGridSpacing = beamNode.GetDoseGridSpacing()
-    doseGridDimensions = beamNode.GetDoseGridDim()
-    # Check if dose influence matrix is available in beamNode
-    if beamNode.GetDoseInfluenceMatrixFieldData() is None:
-      logger.warning("No dose influence matrix found in beamNode. Using planNode's dose grid spacing.")
-      doseGridSpacing = planNode.GetDoseGridSpacing()
-    # Check if dose grid spacing was set in beamNode (default: {-1, -1, -1})
-    if doseGridSpacing[0] < 0 or doseGridSpacing[1] < 0 or doseGridSpacing[2] < 0 :
-      logger.warning("Dose grid spacing in beamNode is invalid. Using planNode's dose grid spacing.")
-      doseGridSpacing = planNode.GetDoseGridSpacing()
-    doseGrid = ct.grid.model_copy().resample(target_resolution=doseGridSpacing)
-    # Set new dose grid spacing in planNode if necessary
-    if doseGridSpacing != planNode.GetDoseGridSpacing():
-      planNode.SetDoseGridSpacing(doseGridSpacing)
-    # Check if dose grid dimensions match for doseGrid dimensions in beamNode
-    if (doseGrid.dimensions != doseGridDimensions):
-      logger.warning("Dose grid dimensions in beamNode do not match the calculated dose grid dimensions.")
+  # Dose grid by resampling the CT grid
+  if fromDoseInfluenceMatrix:
+    if not np.allclose(beamNode.GetDoseGridSpacing(), planNode.GetDoseGridSpacing(), atol=1e-3):
+      logDifference("dose grid spacing", _formatPosition(beamNode.GetDoseGridSpacing()),
+        _formatPosition(planNode.GetDoseGridSpacing()))
+    doseGrid = ct.grid.model_copy().resample(target_resolution=list(beamNode.GetDoseGridSpacing()))
+
+    # A different grid means the CT changed since the matrix was calculated
+    storedOrigin = beamNode.GetDoseGridOrigin()
+    origin = [-doseGrid.origin[0], -doseGrid.origin[1], doseGrid.origin[2]]  # LPS to RAS
+    if (tuple(doseGrid.dimensions) != tuple(beamNode.GetDoseGridDim())
+        or not np.allclose(origin, storedOrigin, atol=1e-3)):
+      raise ValueError(f"The dose grid of the dose influence matrix of beam '{beamNode.GetName()}' does not match the "
+        "CT. Calculate the dose influence matrix again.")
   else:
     doseGrid = ct.grid.copy().resample(target_resolution=planNode.GetDoseGridSpacing())
 
-  # Get radiation mode from beamNode
-  if planNode.GetIonPlanFlag():
-    availableRadiationModes = ['protons', 'carbon']
+  # Steering information (stf) settings, i.e. the beam geometry
+  propStf = {
+    "bixel_width": float(setting("bixel_width")),
+    "gantry_angles": [gantryAngle],
+    "couch_angles": [couchAngle],
+    "iso_center": isocenter
+  }
+  if radiationMode in ("photons", "VHEE"):
+    propStf["energy"] = float(setting("energy"))
   else:
-    availableRadiationModes = ['photons', 'protons', 'carbon']
-  radiationMode = slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'radiationMode')
-
+    propStf["longitudinal_spot_spacing"] = float(setting("longitudinal_spot_spacing"))
 
   # Create plan object from dictionary
   pln = {
-    "radiation_mode": availableRadiationModes[radiationMode],
-    "machine": ['Generic'][slicer.pyRadPlanEngine.scriptedEngine.integerParameter(beamNode, 'machine')],
-    "num_of_fractions": slicer.pyRadPlanEngine.scriptedEngine.doubleParameter(beamNode, 'numOfFractions'),
-    "prop_stf": {
-      # Beam geometry settings
-      "bixel_width": 5.0,
-      "gantry_angles": [beamNode.GetGantryAngle()],
-      "couch_angles": [beamNode.GetCouchAngle()],
-      "iso_center": isocenter
-    },
+    "radiation_mode": radiationMode,
+    "machine": setting("machine"),
+    "num_of_fractions": planNode.GetNumberOfFractions(),
+    "prescribed_dose": planNode.GetRxDose() * planNode.GetNumberOfFractions(),
+    "dose_convention": "per_fraction",
+    "prop_stf": propStf,
 
     # Dose calculation settings
-    "prop_dose_calc": {"dose_grid": doseGrid},
+    "prop_dose_calc": {"engine": setting("engine"), "dose_grid": doseGrid},
 
-    # Optimization settings
+    # Optimization settings, the solver is set by the optimizer
     "prop_opt": {},
   }
 
-  # Use scipy solver for protons
-  if pln["radiation_mode"] == "protons":
-    pln["prop_opt"] = {"solver": "scipy"}
-
   return create_pln(pln)
+
+#------------------------------------------------------------------------------
+def planBeams(planNode):
+  """Beam nodes of a plan."""
+  beams = vtk.vtkCollection()
+  planNode.GetBeams(beams)
+  return [beams.GetItemAsObject(index) for index in range(beams.GetNumberOfItems())]
+
+#------------------------------------------------------------------------------
+def prepareBeamDoseInfluence(beamNode, ct, cst):
+  """
+  pln and stf of a beam, and the dij of the dose influence matrix stored on the beam (None if the beam
+  has none). ct and cst are those of the plan (prepareCt, prepareCst).
+  """
+  from scipy.sparse import csc_matrix
+  from pyRadPlan import generate_stf
+  from pyRadPlan.dij import Dij
+
+  numberOfColumns = beamNode.GetDoseInfluenceMatrixColumnCount()
+  pln = preparePln(beamNode, ct, fromDoseInfluenceMatrix=(numberOfColumns > 0))
+  stf = generate_stf(ct, cst, pln)
+
+  dij = None
+  if numberOfColumns > 0:
+    # The bixels are generated again from the values stored with the matrix and the current target and CT,
+    # which are not stored. They only match the columns if those did not change since the calculation.
+    if numberOfColumns != stf.total_number_of_bixels:
+      raise ValueError(f"The dose influence matrix of beam '{beamNode.GetName()}' has {numberOfColumns} bixels, but "
+        f"the beam has {stf.total_number_of_bixels} bixels with the current target and CT. The target or CT changed "
+        "since the dose influence matrix was calculated. Calculate it again.")
+    fieldData = beamNode.GetDoseInfluenceMatrixFieldData()
+    data = np.array(fieldData.GetArray('Data'), dtype=np.float32)
+    indices = np.array(fieldData.GetArray('Indices'), dtype=np.int32)
+    indptr = np.array(fieldData.GetArray('Indptr'), dtype=np.int32)
+    doseGrid = pln.prop_dose_calc['dose_grid']
+    dij = Dij(
+      dose_grid=doseGrid,
+      ct_grid=ct.grid,
+      physical_dose=csc_matrix((data, indices, indptr), shape=(doseGrid.num_voxels, numberOfColumns)),
+      num_of_beams=1,
+      beam_num=stf.bixel_beam_index_map,
+      ray_num=stf.bixel_ray_index_per_beam_map,
+      bixel_num=stf.bixel_index_per_beam_map
+    )
+  return pln, stf, dij
+
+#------------------------------------------------------------------------------
+def composeBeams(stfList, dijList):
+  """
+  stf and dij of all beams, in the order of the lists. The dij is None if a beam has none.
+  """
+  from pyRadPlan.dij import compose_beam_dijs
+  from pyRadPlan.stf import SteeringInformation
+
+  if len(stfList) == 1:
+    return stfList[0], dijList[0]
+  beams = []
+  for beamStf in stfList:
+    beams.extend(beamStf.beams)
+  stf = SteeringInformation(beams=beams)
+  dij = compose_beam_dijs(dijList) if all(beamDij is not None for beamDij in dijList) else None
+  return stf, dij
+
+#------------------------------------------------------------------------------
+def addDoseVolume(planNode, name, image):
+  """Add a dose volume under the plan in the subject hierarchy."""
+  shNode = slicer.mrmlScene.GetSubjectHierarchyNode()
+  doseVolumeNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", name)
+  displayNode = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeDisplayNode")
+  doseVolumeNode.SetAndObserveDisplayNodeID(displayNode.GetID())
+  sitkUtils.PushVolumeToSlicer(image, doseVolumeNode)
+  itemID = shNode.GetItemByDataNode(doseVolumeNode)
+  shNode.SetItemParent(itemID, planNode.GetPlanSubjectHierarchyItemID())
+  shNode.SetItemAttribute(itemID, 'DoseUnitName', "Gy")
+  shNode.SetItemAttribute(itemID, 'DoseUnitValue', "1.0")
+  doseVolumeNode.SetAttribute("DicomRtImport.DoseVolume", "1")
+  shNode.RequestOwnerPluginSearch(itemID)
+  shNode.ItemModified(itemID)
+  displayNode.SetAndObserveColorNodeID("vtkMRMLColorTableNodeDose_ColorTable_Relative")
+  displayNode.AutoWindowLevelOn()
+  displayNode.SetLowerThreshold(0.05 * planNode.GetRxDose())
+  displayNode.ApplyThresholdOn()
+  return doseVolumeNode
+
+#------------------------------------------------------------------------------
+def segmentBeamLimitingDevices(segment):
+  """
+  Jaws (X1, X2, Y1, Y2) and MLC (dict with orientation, N+1 leaf pair boundaries and N x 2
+  positions) of a step-and-shoot segment of a pyRadPlan delivery sequence, in the beam's eye view.
+  """
+  state = segment.start
+  mlc = None
+  if state.mlc is not None and state.mlc.leaf_positions is not None:
+    lowerBoundaries = np.asarray(state.mlc.leaf_position_boundaries, dtype=float)
+    mlc = {
+      "orientation": state.mlc.device_orientation,
+      "boundaries": np.append(lowerBoundaries, lowerBoundaries[-1] + state.mlc.leaf_width),
+      "positions": np.asarray(state.mlc.leaf_positions, dtype=float),
+    }
+
+  jaws = {jaw.device_orientation: [float(p) for p in jaw.positions] for jaw in state.jaws}
+  if "X" not in jaws or "Y" not in jaws:
+    raise ValueError(f"Segment has no X and Y jaws (jaws: {sorted(jaws)})")
+  return (*jaws["X"], *jaws["Y"]), mlc
 
 
 #------------------------------------------------------------------------------

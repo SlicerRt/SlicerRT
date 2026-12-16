@@ -51,15 +51,19 @@
       </widget>
      </item>
      <item>
-      <widget class="QCheckBox" name="checkBox_IonPlanFlag">
-       <property name="toolTip">
-        <string>Indicates that the plan uses the DICOM RT Ion Plan module. This covers both proton beams and other ion beams (e.g. carbon), so it is checked automatically for proton plans as well. Only dose engines that support ion plans (including proton-only engines) are offered below when this is checked.</string>
-       </property>
-       <property name="layoutDirection">
-        <enum>Qt::LayoutDirection::LeftToRight</enum>
-       </property>
+      <widget class="QLabel" name="label_RadiationMode">
        <property name="text">
-        <string>Ion plan</string>
+        <string>Radiation mode:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="comboBox_RadiationMode">
+       <property name="toolTip">
+        <string>Radiation mode of the plan. Only dose engines that support it are offered. Ion modes (protons, helium, carbon, oxygen) use ion beams (DICOM RT Ion Plan).</string>
+       </property>
+       <property name="sizeAdjustPolicy">
+        <enum>QComboBox::SizeAdjustPolicy::AdjustToContents</enum>
        </property>
       </widget>
      </item>
@@ -81,7 +85,7 @@
         </property>
        </widget>
       </item>
-      <item row="0" column="1">
+      <item row="0" column="1" colspan="2">
        <widget class="qMRMLNodeComboBox" name="MRMLNodeComboBox_ReferenceVolume" native="true">
         <property name="nodeTypes" stdset="0">
          <stringlist>
@@ -115,7 +119,7 @@
         </property>
        </widget>
       </item>
-      <item row="1" column="1">
+      <item row="1" column="1" colspan="2">
        <widget class="qMRMLNodeComboBox" name="MRMLNodeComboBox_PlanSegmentation" native="true">
         <property name="nodeTypes" stdset="0">
          <stringlist>
@@ -130,7 +134,7 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="1">
+      <item row="2" column="1" colspan="2">
        <widget class="QLabel" name="label_SegmentationWarning">
         <property name="wordWrap">
          <bool>true</bool>
@@ -144,7 +148,7 @@
         </property>
        </widget>
       </item>
-      <item row="3" column="1">
+      <item row="3" column="1" colspan="2">
        <widget class="qMRMLNodeComboBox" name="MRMLNodeComboBox_PlanPOIs" native="true">
         <property name="nodeTypes" stdset="0">
          <stringlist>
@@ -169,7 +173,7 @@
         </property>
        </widget>
       </item>
-      <item row="4" column="1">
+      <item row="4" column="1" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout_3">
         <item>
          <widget class="qMRMLCoordinatesWidget" name="MRMLCoordinatesWidget_IsocenterCoordinates" native="true">
@@ -201,139 +205,138 @@
         </property>
        </widget>
       </item>
-      <item row="6" column="0" colspan="2">
-       <layout class="QHBoxLayout" name="horizontalLayout_9">
+      <item row="6" column="0">
+       <widget class="QLabel" name="label_TargetVolume">
+        <property name="text">
+         <string>Target volumes:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="1">
+       <widget class="qMRMLSegmentSelectorWidget" name="MRMLSegmentSelectorWidget_TargetStructure" native="true">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="MinimumExpanding" vsizetype="Preferred">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="noneEnabled" stdset="0">
+         <bool>true</bool>
+        </property>
+        <property name="segmentationNodeSelectorVisible" stdset="0">
+         <bool>false</bool>
+        </property>
+        <property name="horizontalLayout" stdset="0">
+         <bool>true</bool>
+        </property>
+        <property name="multiSelection" stdset="0">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="2">
+       <layout class="QHBoxLayout" name="horizontalLayout_4">
+        <property name="spacing">
+         <number>8</number>
+        </property>
         <item>
-         <layout class="QHBoxLayout" name="horizontalLayout">
-          <item>
-           <layout class="QVBoxLayout" name="verticalLayout_3">
-            <item>
-             <widget class="QLabel" name="label_TargetVolume">
-              <property name="text">
-               <string>Target volumes:</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="label_BodyVolume">
-              <property name="text">
-               <string>Body volume:</string>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <layout class="QVBoxLayout" name="verticalLayout_5">
-            <item>
-             <widget class="qMRMLSegmentSelectorWidget" name="MRMLSegmentSelectorWidget_TargetStructure" native="true">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="MinimumExpanding" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="noneEnabled" stdset="0">
-               <bool>true</bool>
-              </property>
-              <property name="segmentationNodeSelectorVisible" stdset="0">
-               <bool>false</bool>
-              </property>
-              <property name="horizontalLayout" stdset="0">
-               <bool>true</bool>
-              </property>
-              <property name="multiSelection" stdset="0">
-               <bool>true</bool>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="qMRMLSegmentSelectorWidget" name="MRMLSegmentSelectorWidget_BodyStructure" native="true">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="MinimumExpanding" vsizetype="Preferred">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-              <property name="noneEnabled" stdset="0">
-               <bool>true</bool>
-              </property>
-              <property name="segmentationNodeSelectorVisible" stdset="0">
-               <bool>false</bool>
-              </property>
-              <property name="horizontalLayout" stdset="0">
-               <bool>true</bool>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-         </layout>
+         <widget class="QLabel" name="label">
+          <property name="text">
+           <string>Isocenter at target center:</string>
+          </property>
+         </widget>
         </item>
         <item>
-         <layout class="QVBoxLayout" name="verticalLayout">
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_4">
-            <property name="spacing">
-             <number>8</number>
-            </property>
-            <item>
-             <widget class="QLabel" name="label">
-              <property name="text">
-               <string>Isocenter at target center:</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QCheckBox" name="checkBox_IsocenterAtTargetCenter">
-              <property name="minimumSize">
-               <size>
-                <width>0</width>
-                <height>20</height>
-               </size>
-              </property>
-              <property name="text">
-               <string/>
-              </property>
-              <property name="checked">
-               <bool>true</bool>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_7">
-            <item>
-             <widget class="QLabel" name="label_RxDose">
-              <property name="text">
-               <string>Rx dose (Gy):</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QDoubleSpinBox" name="doubleSpinBox_RxDose">
-              <property name="maximum">
-               <double>200.000000000000000</double>
-              </property>
-              <property name="singleStep">
-               <double>1.000000000000000</double>
-              </property>
-              <property name="value">
-               <double>1.000000000000000</double>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <widget class="QLabel" name="label_4">
-            <property name="text">
-             <string/>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         <widget class="QCheckBox" name="checkBox_IsocenterAtTargetCenter">
+          <property name="minimumSize">
+           <size>
+            <width>0</width>
+            <height>20</height>
+           </size>
+          </property>
+          <property name="text">
+           <string/>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="7" column="0">
+       <widget class="QLabel" name="label_BodyVolume">
+        <property name="text">
+         <string>Body volume:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="1">
+       <widget class="qMRMLSegmentSelectorWidget" name="MRMLSegmentSelectorWidget_BodyStructure" native="true">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="MinimumExpanding" vsizetype="Preferred">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="noneEnabled" stdset="0">
+         <bool>true</bool>
+        </property>
+        <property name="segmentationNodeSelectorVisible" stdset="0">
+         <bool>false</bool>
+        </property>
+        <property name="horizontalLayout" stdset="0">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="2">
+       <layout class="QHBoxLayout" name="horizontalLayout_7">
+        <item>
+         <widget class="QLabel" name="label_RxDose">
+          <property name="text">
+           <string>Rx dose per fraction (Gy):</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QDoubleSpinBox" name="doubleSpinBox_RxDose">
+          <property name="toolTip">
+           <string>Prescription dose per fraction. The total prescription dose is this dose times the number of fractions.</string>
+          </property>
+          <property name="maximum">
+           <double>200.000000000000000</double>
+          </property>
+          <property name="singleStep">
+           <double>1.000000000000000</double>
+          </property>
+          <property name="value">
+           <double>1.000000000000000</double>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_NumberOfFractions">
+          <property name="text">
+           <string>Fractions:</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="spinBox_NumberOfFractions">
+          <property name="toolTip">
+           <string>Number of fractions of the plan</string>
+          </property>
+          <property name="minimum">
+           <number>1</number>
+          </property>
+          <property name="maximum">
+           <number>999</number>
+          </property>
+          <property name="value">
+           <number>30</number>
+          </property>
+         </widget>
         </item>
        </layout>
       </item>
@@ -568,6 +571,51 @@
        </layout>
       </item>
       <item row="4" column="0" colspan="2">
+       <widget class="ctkCollapsibleButton" name="CollapsibleButton_DoseEngineSettings" native="true">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="text" stdset="0">
+         <string>Dose engine settings</string>
+        </property>
+        <property name="collapsed" stdset="0">
+         <bool>true</bool>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayout_DoseEngineSettings">
+         <property name="leftMargin">
+          <number>4</number>
+         </property>
+         <property name="topMargin">
+          <number>4</number>
+         </property>
+         <property name="rightMargin">
+          <number>4</number>
+         </property>
+         <property name="bottomMargin">
+          <number>4</number>
+         </property>
+         <item>
+          <widget class="QWidget" name="widget_DoseEngineSettings" native="true">
+           <layout class="QFormLayout" name="formLayout_DoseEngineSettings">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+           </layout>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="2">
        <layout class="QHBoxLayout" name="horizontalLayout_5" stretch="0,0,0,0">
         <property name="sizeConstraint">
          <enum>QLayout::SizeConstraint::SetFixedSize</enum>
@@ -634,7 +682,7 @@
         </item>
        </layout>
       </item>
-      <item row="5" column="0" colspan="2">
+      <item row="6" column="0" colspan="2">
        <widget class="ctkCollapsibleButton" name="CollapsibleButton_DoseCalculationLog">
         <property name="text">
          <string>Log</string>
@@ -821,14 +869,17 @@
        </layout>
       </item>
       <item>
-       <widget class="ctkCollapsibleButton" name="CollapsibleButton_IpoptAdvancedSettings" native="true">
+       <widget class="ctkCollapsibleButton" name="CollapsibleButton_OptimizerSettings" native="true">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
         <property name="text" stdset="0">
-         <string>IPOPT Advanced Settings</string>
+         <string>Optimizer settings</string>
         </property>
         <property name="collapsed" stdset="0">
          <bool>true</bool>
         </property>
-        <layout class="QGridLayout" name="gridLayout_IpoptSettings">
+        <layout class="QVBoxLayout" name="verticalLayout_OptimizerSettings">
          <property name="leftMargin">
           <number>4</number>
          </property>
@@ -841,245 +892,22 @@
          <property name="bottomMargin">
           <number>4</number>
          </property>
-         <property name="spacing">
-          <number>4</number>
-         </property>
-         <item row="0" column="0">
-          <widget class="QLabel" name="label_Ipopt_max_iter">
-           <property name="text">
-            <string>Max iterations:</string>
-           </property>
-          </widget>
-         </item>
-         <item row="0" column="1">
-          <widget class="QSpinBox" name="spinBox_Ipopt_max_iter">
-           <property name="minimum">
-            <number>1</number>
-           </property>
-           <property name="maximum">
-            <number>1000000</number>
-           </property>
-           <property name="value">
-            <number>10000</number>
-           </property>
-          </widget>
-         </item>
-         <item row="1" column="0">
-          <widget class="QLabel" name="label_Ipopt_max_cpu_time">
-           <property name="text">
-            <string>Max CPU time (s):</string>
-           </property>
-          </widget>
-         </item>
-         <item row="1" column="1">
-          <widget class="QDoubleSpinBox" name="doubleSpinBox_Ipopt_max_cpu_time">
-           <property name="minimum">
-            <double>1.000000000000000</double>
-           </property>
-           <property name="maximum">
-            <double>86400.000000000000000</double>
-           </property>
-           <property name="singleStep">
-            <double>60.000000000000000</double>
-           </property>
-           <property name="value">
-            <double>3600.000000000000000</double>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="0">
-          <widget class="QLabel" name="label_Ipopt_tol">
-           <property name="text">
-            <string>NLP tolerance:</string>
-           </property>
-           <property name="toolTip">
-            <string>Overall NLP convergence tolerance (tol). Enter in scientific notation, e.g. 1e-10.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="2" column="1">
-          <widget class="QLineEdit" name="lineEdit_Ipopt_tol">
-           <property name="text">
-            <string>1e-10</string>
-           </property>
-           <property name="toolTip">
-            <string>Overall NLP convergence tolerance (tol). Enter in scientific notation, e.g. 1e-10.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="3" column="0">
-          <widget class="QLabel" name="label_Ipopt_acceptable_tol">
-           <property name="text">
-            <string>Acceptable tolerance:</string>
-           </property>
-           <property name="toolTip">
-            <string>Relaxed convergence tolerance used with acceptable_iter (acceptable_tol). Enter in scientific notation, e.g. 1e-06.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="3" column="1">
-          <widget class="QLineEdit" name="lineEdit_Ipopt_acceptable_tol">
-           <property name="text">
-            <string>1e-06</string>
-           </property>
-           <property name="toolTip">
-            <string>Relaxed convergence tolerance used with acceptable_iter (acceptable_tol). Enter in scientific notation, e.g. 1e-06.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="4" column="0">
-          <widget class="QLabel" name="label_Ipopt_acceptable_iter">
-           <property name="text">
-            <string>Acceptable iterations:</string>
-           </property>
-           <property name="toolTip">
-            <string>Number of consecutive acceptable-tolerance iterations before declaring convergence (acceptable_iter).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="4" column="1">
-          <widget class="QSpinBox" name="spinBox_Ipopt_acceptable_iter">
-           <property name="toolTip">
-            <string>Number of consecutive acceptable-tolerance iterations before declaring convergence (acceptable_iter).</string>
-           </property>
-           <property name="minimum">
-            <number>1</number>
-           </property>
-           <property name="maximum">
-            <number>1000</number>
-           </property>
-           <property name="value">
-            <number>5</number>
-           </property>
-          </widget>
-         </item>
-         <item row="5" column="0">
-          <widget class="QLabel" name="label_Ipopt_mu_strategy">
-           <property name="text">
-            <string>Mu strategy:</string>
-           </property>
-           <property name="toolTip">
-            <string>Barrier parameter update strategy: adaptive (recommended) or monotone (mu_strategy).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="5" column="1">
-          <widget class="QComboBox" name="comboBox_Ipopt_mu_strategy">
-           <property name="toolTip">
-            <string>Barrier parameter update strategy: adaptive (recommended) or monotone (mu_strategy).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="6" column="0">
-          <widget class="QLabel" name="label_Ipopt_hessian_approximation">
-           <property name="text">
-            <string>Hessian approximation:</string>
-           </property>
-           <property name="toolTip">
-            <string>Hessian approximation method: limited-memory L-BFGS (default) or exact second derivatives (hessian_approximation).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="6" column="1">
-          <widget class="QComboBox" name="comboBox_Ipopt_hessian_approximation">
-           <property name="toolTip">
-            <string>Hessian approximation method: limited-memory L-BFGS (default) or exact second derivatives (hessian_approximation).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="7" column="0">
-          <widget class="QLabel" name="label_Ipopt_lbfgs_history">
-           <property name="text">
-            <string>L-BFGS history size:</string>
-           </property>
-           <property name="toolTip">
-            <string>Number of past iterates kept in L-BFGS memory (limited_memory_max_history). Only used when hessian_approximation is limited-memory.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="7" column="1">
-          <widget class="QSpinBox" name="spinBox_Ipopt_lbfgs_history">
-           <property name="toolTip">
-            <string>Number of past iterates kept in L-BFGS memory (limited_memory_max_history). Only used when hessian_approximation is limited-memory.</string>
-           </property>
-           <property name="minimum">
-            <number>1</number>
-           </property>
-           <property name="maximum">
-            <number>100</number>
-           </property>
-           <property name="value">
-            <number>20</number>
-           </property>
-          </widget>
-         </item>
-         <item row="8" column="0">
-          <widget class="QLabel" name="label_Ipopt_max_resto_iter">
-           <property name="text">
-            <string>Max restoration iterations:</string>
-           </property>
-           <property name="toolTip">
-            <string>Maximum number of iterations in the restoration phase (max_resto_iter).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="8" column="1">
-          <widget class="QSpinBox" name="spinBox_Ipopt_max_resto_iter">
-           <property name="toolTip">
-            <string>Maximum number of iterations in the restoration phase (max_resto_iter).</string>
-           </property>
-           <property name="minimum">
-            <number>0</number>
-           </property>
-           <property name="maximum">
-            <number>1000000</number>
-           </property>
-           <property name="value">
-            <number>2000</number>
-           </property>
-          </widget>
-         </item>
-         <item row="9" column="0">
-          <widget class="QLabel" name="label_Ipopt_print_level">
-           <property name="text">
-            <string>Print level:</string>
-           </property>
-           <property name="toolTip">
-            <string>IPOPT output verbosity: 0 = silent, 5 = default, 12 = maximum (print_level).</string>
-           </property>
-          </widget>
-         </item>
-         <item row="9" column="1">
-          <widget class="QSpinBox" name="spinBox_Ipopt_print_level">
-           <property name="toolTip">
-            <string>IPOPT output verbosity: 0 = silent, 5 = default, 12 = maximum (print_level).</string>
-           </property>
-           <property name="minimum">
-            <number>0</number>
-           </property>
-           <property name="maximum">
-            <number>12</number>
-           </property>
-           <property name="value">
-            <number>5</number>
-           </property>
-          </widget>
-         </item>
-         <item row="10" column="0">
-          <widget class="QLabel" name="label_Ipopt_linear_solver">
-           <property name="text">
-            <string>Linear solver:</string>
-           </property>
-           <property name="toolTip">
-            <string>Linear solver used for IPOPT interior-point steps (linear_solver). Available solvers depend on the build.</string>
-           </property>
-          </widget>
-         </item>
-         <item row="10" column="1">
-          <widget class="QComboBox" name="comboBox_Ipopt_linear_solver">
-           <property name="toolTip">
-            <string>Linear solver used for IPOPT interior-point steps (linear_solver). Available solvers depend on the build.</string>
-           </property>
+         <item>
+          <widget class="QWidget" name="widget_OptimizerSettings" native="true">
+           <layout class="QFormLayout" name="formLayout_OptimizerSettings">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+           </layout>
           </widget>
          </item>
         </layout>
@@ -1113,6 +941,119 @@
          </widget>
         </item>
        </layout>
+      </item>
+      <item>
+       <widget class="ctkCollapsibleButton" name="CollapsibleButton_LeafSequencing" native="true">
+        <property name="text" stdset="0">
+         <string>Leaf sequencing</string>
+        </property>
+        <layout class="QVBoxLayout" name="verticalLayout_LeafSequencing">
+         <property name="leftMargin">
+          <number>4</number>
+         </property>
+         <property name="topMargin">
+          <number>4</number>
+         </property>
+         <property name="rightMargin">
+          <number>4</number>
+         </property>
+         <property name="bottomMargin">
+          <number>4</number>
+         </property>
+         <property name="spacing">
+          <number>4</number>
+         </property>
+         <item>
+          <layout class="QHBoxLayout" name="horizontalLayout_LeafSequencer" stretch="0,1">
+           <item>
+            <widget class="QLabel" name="label_LeafSequencer">
+             <property name="text">
+              <string>Sequencer:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QComboBox" name="comboBox_LeafSequencer">
+             <property name="toolTip">
+              <string>Leaf sequencer that converts the optimized fluence of the beams into MLC segments</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="ctkCollapsibleButton" name="CollapsibleButton_LeafSequencerSettings" native="true">
+           <property name="enabled">
+            <bool>false</bool>
+           </property>
+           <property name="text" stdset="0">
+            <string>Sequencer settings</string>
+           </property>
+           <property name="collapsed" stdset="0">
+            <bool>true</bool>
+           </property>
+           <layout class="QVBoxLayout" name="verticalLayout_LeafSequencerSettings">
+            <property name="leftMargin">
+             <number>4</number>
+            </property>
+            <property name="topMargin">
+             <number>4</number>
+            </property>
+            <property name="rightMargin">
+             <number>4</number>
+            </property>
+            <property name="bottomMargin">
+             <number>4</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widget_LeafSequencerSettings" native="true">
+              <layout class="QFormLayout" name="formLayout_LeafSequencerSettings">
+               <property name="leftMargin">
+                <number>0</number>
+               </property>
+               <property name="topMargin">
+                <number>0</number>
+               </property>
+               <property name="rightMargin">
+                <number>0</number>
+               </property>
+               <property name="bottomMargin">
+                <number>0</number>
+               </property>
+              </layout>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="horizontalLayout_LeafSequencing">
+           <item>
+            <widget class="QLabel" name="label_LeafSequencingStatus">
+             <property name="font">
+              <font>
+               <bold>true</bold>
+              </font>
+             </property>
+             <property name="textFormat">
+              <enum>Qt::TextFormat::PlainText</enum>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="pushButton_SequencePlan">
+             <property name="enabled">
+              <bool>false</bool>
+             </property>
+             <property name="text">
+              <string>Sequence</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
       </item>
       <item>
        <widget class="ctkCollapsibleButton" name="CollapsibleButton_OptimizationLog">

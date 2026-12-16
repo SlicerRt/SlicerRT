@@ -216,10 +216,20 @@ public:
   /// Set optimization engine name
   void SetPlanOptimizerName(const char* optimizerName);
 
-  /// Get prescription dose
+  /// Get leaf sequencer name
+  vtkGetStringMacro(LeafSequencerName);
+  /// Set leaf sequencer name
+  vtkSetStringMacro(LeafSequencerName);
+
+  /// Get prescription dose per fraction (Gy)
   vtkGetMacro(RxDose, double);
-  /// Set prescription dose
+  /// Set prescription dose per fraction (Gy)
   vtkSetMacro(RxDose, double);
+
+  /// Get number of fractions
+  vtkGetMacro(NumberOfFractions, int);
+  /// Set number of fractions
+  vtkSetClampMacro(NumberOfFractions, int, 1, VTK_INT_MAX);
 
   /// Get dose grid spacing
   vtkGetVector3Macro(DoseGridSpacing, double);
@@ -237,10 +247,26 @@ public:
   /// Set flag for inverse plan
   void SetInversePlanFlag(bool InversePlanFlag);
 
-  /// Get flag for ion plan
+  /// Get flag for ion plan. It follows the radiation mode \sa IsIonRadiationMode
   vtkGetMacro( IonPlanFlag, bool);
-  /// Set flag for ion plan
-  vtkSetMacro( IonPlanFlag, bool);
+  /// Set flag for ion plan. If it does not match the radiation mode, the mode is set to
+  /// protons (ion plan) or photons, e.g. for plans from DICOM, which only tell if it is an ion plan.
+  void SetIonPlanFlag(bool ionPlanFlag);
+
+  /// Get radiation mode of the plan
+  std::string GetRadiationMode() { return this->RadiationMode; };
+  /// Set radiation mode of the plan. It also sets the ion plan flag. Known modes are
+  /// "photons", "electrons", "VHEE" (very high energy electrons), "positrons", "neutrons" (conventional beams)
+  /// and "protons", "helium", "carbon", "oxygen" (ion beams).
+  /// Unknown modes are rejected. New modes have to be added to IsIonRadiationMode or IsNonIonRadiationMode.
+  void SetRadiationMode(const std::string& radiationMode);
+
+  /// Return true if the radiation mode uses ion beams (DICOM RT Ion Plan)
+  static bool IsIonRadiationMode(const std::string& radiationMode);
+  /// Return true if the radiation mode uses conventional beams (DICOM RT Plan)
+  static bool IsNonIonRadiationMode(const std::string& radiationMode);
+  /// Return the translated name of the radiation mode to show to the user
+  static std::string GetRadiationModeDisplayName(const std::string& radiationMode);
 
 protected:
   /// Create default plan POIs markups node
@@ -250,6 +276,10 @@ protected:
   /// proxy nodes they drive. Does nothing for a beam that is not part of a sequence. The beam itself
   /// is not removed. \sa RemoveBeam
   void RemoveSequencesForBeam(vtkMRMLRTBeamNode* beam);
+
+  /// Return true if the plan has beams. Unlike GetNumberOfBeams it has no side effects,
+  /// so it can be used while the scene is loaded or the node is not in a scene.
+  bool HasBeams();
 
 protected:
   vtkMRMLRTPlanNode();
@@ -266,8 +296,11 @@ protected:
   /// Set isocenter specification (for ReadXMLAttributes method)
   void SetIsocenterSpecification(int isocenterSpec);
 
-  /// Prescription dose (Gy)
+  /// Prescription dose per fraction (Gy)
   double RxDose{ 1.0 };
+
+  /// Number of fractions. The total prescription dose is RxDose times the number of fractions
+  int NumberOfFractions{ 30 };
 
   /// Target segment IDs in target segmentation node
   std::vector<std::string> TargetSegmentIDs;
@@ -288,6 +321,9 @@ protected:
   /// Name of the selected plan optimizer
   char* PlanOptimizerName{ nullptr };
 
+  /// Name of the selected leaf sequencer
+  char* LeafSequencerName{ nullptr };
+
   /// Allows user to specify dose volume resolution different from reference volume
   //TODO: Explain here why this is defined in the plan node as well as the beam node
   double DoseGridSpacing[3]{ 5.0, 5.0, 5.0 };
@@ -297,6 +333,9 @@ protected:
 
   /// Flag, indicates that a plan node is an ion plan node
   bool IonPlanFlag{ false };
+
+  /// Radiation mode of the plan, named as in pyRadPlan
+  std::string RadiationMode{ "photons" };
 };
 
 #endif // __vtkMRMLRTPlanNode_h

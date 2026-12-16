@@ -37,6 +37,9 @@ if(EXTENSION_BUILDS_IPOPT)
 endif()
 
 set(${KIT}_SRCS
+  # Plan parameters of dose engines and plan optimizers
+  qSlicerAbstractPlanParameterEngine.cxx
+  qSlicerAbstractPlanParameterEngine.h
   # Dose engines
   qSlicerAbstractDoseEngine.cxx
   qSlicerAbstractDoseEngine.h
@@ -59,6 +62,15 @@ set(${KIT}_SRCS
   qSlicerMockPlanOptimizer.h
   qSlicerScriptedPlanOptimizer.cxx
   qSlicerScriptedPlanOptimizer.h
+  # Leaf sequencers
+  qSlicerAbstractLeafSequencer.cxx
+  qSlicerAbstractLeafSequencer.h
+  qSlicerLeafSequencerPluginHandler.cxx
+  qSlicerLeafSequencerPluginHandler.h
+  qSlicerLeafSequencerLogic.cxx
+  qSlicerLeafSequencerLogic.h
+  qSlicerScriptedLeafSequencer.cxx
+  qSlicerScriptedLeafSequencer.h
   # Objectives
   qSlicerAbstractObjective.cxx
   qSlicerAbstractObjective.h
@@ -112,14 +124,17 @@ set(${KIT}_UI_SRCS
 # Since the wrapper doesn't consider hierarchy of classes, we need to exclude
 # classes deriving from pure abstract class and remaining abstract pure
 set_source_files_properties(
+  qSlicerAbstractPlanParameterEngine.h
   qSlicerAbstractDoseEngine.h
   qSlicerAbstractPlanOptimizer.h
+  qSlicerAbstractLeafSequencer.h
   qSlicerAbstractObjective.h
   qSlicerAbstractConstraint.h
   WRAP_EXCLUDE
   )
 
 set(${KIT}_MOC_SRCS
+  qSlicerAbstractPlanParameterEngine.h
   qSlicerAbstractDoseEngine.h
   qSlicerDoseEnginePluginHandler.h
   qSlicerDoseEngineLogic.h
@@ -130,6 +145,10 @@ set(${KIT}_MOC_SRCS
   qSlicerPlanOptimizerLogic.h
   qSlicerMockPlanOptimizer.h
   qSlicerScriptedPlanOptimizer.h
+  qSlicerAbstractLeafSequencer.h
+  qSlicerLeafSequencerPluginHandler.h
+  qSlicerLeafSequencerLogic.h
+  qSlicerScriptedLeafSequencer.h
   qSlicerAbstractObjective.h
   qSlicerObjectivePluginHandler.h
   qSlicerObjectiveLogic.h

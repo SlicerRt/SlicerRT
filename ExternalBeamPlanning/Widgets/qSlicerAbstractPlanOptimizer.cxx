@@ -20,6 +20,7 @@
 #include "qSlicerAbstractPlanOptimizer.h"
 
 // Beams includes
+#include "vtkMRMLRTBeamNode.h"
 #include "vtkMRMLRTPlanNode.h"
 
 // SlicerRT includes
@@ -47,6 +48,7 @@
 
 //----------------------------------------------------------------------------
 double qSlicerAbstractPlanOptimizer::DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM = 16.0;
+const char* qSlicerAbstractPlanOptimizer::OPTIMIZED_FLUENCE_OPTIMIZER_ATTRIBUTE_NAME = "OptimizedFluence.Optimizer";
 
 //-----------------------------------------------------------------------------
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
@@ -73,7 +75,7 @@ qSlicerAbstractPlanOptimizerPrivate::qSlicerAbstractPlanOptimizerPrivate(qSlicer
 
 //----------------------------------------------------------------------------
 qSlicerAbstractPlanOptimizer::qSlicerAbstractPlanOptimizer(QObject* parent)
-  : Superclass(parent)
+  : Superclass("PlanOptimizer", parent)
   , m_Name(QString())
   , d_ptr( new qSlicerAbstractPlanOptimizerPrivate(*this) )
 {
@@ -90,6 +92,12 @@ QString qSlicerAbstractPlanOptimizer::name() const
     qCritical() << Q_FUNC_INFO << ": Empty plan optimizer name";
   }
   return this->m_Name;
+}
+
+//----------------------------------------------------------------------------
+QString qSlicerAbstractPlanOptimizer::shortName() const
+{
+  return this->name().remove(' ');
 }
 
 //-----------------------------------------------------------------------------
@@ -192,6 +200,18 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
     }
   }
 
+  // Store all parameters in the plan, so the scene records the values used
+  this->setMissingPlanParametersToDefault(planNode);
+
+  // The optimizer stores the new fluence on the beams, so the previous one does not remain
+  std::vector<vtkMRMLRTBeamNode*> beams;
+  planNode->GetBeams(beams);
+  for (vtkMRMLRTBeamNode* beam : beams)
+  {
+    beam->RemoveOptimizedFluence();
+    beam->RemoveAttribute(OPTIMIZED_FLUENCE_OPTIMIZER_ATTRIBUTE_NAME);
+  }
+
   // Optimize
   QString errorMessage = this->optimizePlanUsingOptimizer(planNode, objectives, resultOptimizationVolumeNode);
 
@@ -199,13 +219,56 @@ QString qSlicerAbstractPlanOptimizer::optimizePlan(vtkMRMLRTPlanNode* planNode)
   {
     // Add result optimized dose volume to plan
     this->addResultOptimizedDose(resultOptimizationVolumeNode, planNode);
+    this->logOptimizedFluence(beams);
+    // The optimizer of the fluence, as the plan's optimizer selection may change afterwards
+    for (vtkMRMLRTBeamNode* beam : beams)
+    {
+      if (beam->HasOptimizedFluence())
+      {
+        beam->SetAttribute(OPTIMIZED_FLUENCE_OPTIMIZER_ATTRIBUTE_NAME, this->shortName().toUtf8().constData());
+      }
+    }
   }
-  else if (resultVolumeCreated)
+  else
   {
-    // No result (failed or stopped too early), so don't leave an empty dose volume in the scene
-    planNode->GetScene()->RemoveNode(resultOptimizationVolumeNode);
+    // No result (failed or stopped too early), so don't leave an empty dose volume or a partial fluence
+    if (resultVolumeCreated)
+    {
+      planNode->GetScene()->RemoveNode(resultOptimizationVolumeNode);
+    }
+    for (vtkMRMLRTBeamNode* beam : beams)
+    {
+      beam->RemoveOptimizedFluence();
+    }
   }
   return errorMessage;
+}
+
+//----------------------------------------------------------------------------
+void qSlicerAbstractPlanOptimizer::logOptimizedFluence(const std::vector<vtkMRMLRTBeamNode*>& beams)
+{
+  QStringList withoutFluence;
+  for (vtkMRMLRTBeamNode* beam : beams)
+  {
+    if (!beam->HasOptimizedFluence())
+    {
+      withoutFluence << beam->GetName();
+    }
+    else if (beam->GetDoseInfluenceMatrixColumnCount() > 0
+      && static_cast<int>(beam->GetOptimizedFluence().size()) != beam->GetDoseInfluenceMatrixColumnCount())
+    {
+      qWarning() << Q_FUNC_INFO << ": Optimized fluence of beam" << beam->GetName() << "has" << beam->GetOptimizedFluence().size()
+        << "weights, but its dose influence matrix has" << beam->GetDoseInfluenceMatrixColumnCount() << "columns";
+    }
+  }
+  if (withoutFluence.isEmpty())
+  {
+    emit logMessageAdded(tr("Optimized fluence stored in the beams"));
+  }
+  else
+  {
+    emit logMessageAdded(tr("No optimized fluence stored for beams: %1").arg(withoutFluence.join(", ")));
+  }
 }
 
 //----------------------------------------------------------------------------

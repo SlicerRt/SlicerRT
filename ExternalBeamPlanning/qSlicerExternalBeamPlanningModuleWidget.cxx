@@ -47,15 +47,17 @@
 
 // ExternalBeamPlanning Widgets includes
 #include "qSlicerAbstractDoseEngine.h"
+#include "qSlicerAbstractLeafSequencer.h"
 #include "qSlicerAbstractObjective.h"
 #include "qSlicerAbstractPlanOptimizer.h"
 #include "qSlicerDoseEngineLogic.h"
 #include "qSlicerDoseEnginePluginHandler.h"
+#include "qSlicerLeafSequencerPluginHandler.h"
+#include "qSlicerLeafSequencerLogic.h"
 #include "qSlicerMockDoseEngine.h"
 #include "qSlicerMockPlanOptimizer.h"
 #if defined(EXTENSION_BUILDS_IPOPT)
 #include "qSlicerIpoptOptimizer.h"
-#include "IpLinearSolvers.h"
 #endif
 #include "qSlicerObjectiveLogic.h"
 #include "qSlicerObjectivePluginHandler.h"
@@ -78,15 +80,23 @@
 #include <ctkMessageBox.h>
 
 // Qt includes
+#include <QCheckBox>
 #include <QDebug>
+#include <QDoubleSpinBox>
+#include <QDoubleValidator>
 #include <QElapsedTimer>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QItemSelection>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMap>
 #include <QMessageBox>
 #include <QPointer>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStandardItemModel>
 #include <QDir>
 
@@ -106,6 +116,24 @@ public:
   vtkSlicerExternalBeamPlanningModuleLogic* logic() const;
   /// Disable the pyRadPlan dose engine and optimizer items if pyRadPlan is not installed
   void updatePyRadPlanComboBoxItems();
+
+  /// Settings section generated from the plan parameters of an engine (dose engine or optimizer)
+  struct PlanSettingsSection
+  {
+    ctkCollapsibleButton* CollapsibleButton = nullptr;
+    QFormLayout* FormLayout = nullptr;
+    /// Name of the engine and its parameters shown in the section
+    QStringList ParameterNames;
+    /// Widgets of the parameters by parameter name
+    QMap<QString, QWidget*> ParameterWidgets;
+  };
+  /// Show the plan parameters of an engine in a settings section, with the values of the plan.
+  /// The tooltip is shown on the section if the engine has no parameters.
+  void updatePlanSettingsSection(PlanSettingsSection& section, qSlicerAbstractPlanParameterEngine* engine,
+    vtkMRMLRTPlanNode* planNode, QString noSettingsToolTip);
+  /// Show only the settings that apply to the values of the plan, e.g. of the selected solver
+  void updatePlanParameterVisibility(PlanSettingsSection& section, qSlicerAbstractPlanParameterEngine* engine,
+    vtkMRMLRTPlanNode* planNode);
 public:
   /// Using this flag prevents overriding the parameter set node contents when the
   ///   QMRMLCombobox selects the first instance of the specified node type when initializing
@@ -118,14 +146,25 @@ public:
   qSlicerDoseEngineLogic* DoseEngineLogic;
   /// Optimization engine logic for optimization related functions
   qSlicerPlanOptimizerLogic* PlanOptimizerLogic;
+  /// Leaf sequencer logic for leaf sequencing related functions
+  qSlicerLeafSequencerLogic* LeafSequencerLogic;
   /// Dose engine of the running dose calculation, null if none is running
   QPointer<qSlicerAbstractDoseEngine> RunningDoseEngine;
   /// Optimizer of the running optimization, null if none is running
   QPointer<qSlicerAbstractPlanOptimizer> RunningPlanOptimizer;
+  /// Leaf sequencer of the running sequencing, null if none is running
+  QPointer<qSlicerAbstractLeafSequencer> RunningLeafSequencer;
   /// Widgets disabled while a calculation is running, enabled again when it is finished
   QList<QPointer<QWidget>> WidgetsDisabledWhileRunning;
+  /// Settings of the plan's dose engine
+  PlanSettingsSection DoseEngineSettings;
+  /// Settings of the plan's optimizer
+  PlanSettingsSection OptimizerSettings;
+  /// Settings of the plan's leaf sequencer
+  PlanSettingsSection LeafSequencerSettings;
 
-  bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer; }
+  /// Whether a dose calculation, optimization or leaf sequencing is running
+  bool isCalculationRunning() const { return this->RunningDoseEngine || this->RunningPlanOptimizer || this->RunningLeafSequencer; }
 };
 
 //-----------------------------------------------------------------------------
@@ -139,9 +178,11 @@ qSlicerExternalBeamPlanningModuleWidgetPrivate::qSlicerExternalBeamPlanningModul
   , PyRadPlanAvailable(true)
   , DoseEngineLogic(nullptr)
   , PlanOptimizerLogic(nullptr)
+  , LeafSequencerLogic(nullptr)
 {
   this->DoseEngineLogic = new qSlicerDoseEngineLogic(&object);
   this->PlanOptimizerLogic = new qSlicerPlanOptimizerLogic(&object);
+  this->LeafSequencerLogic = new qSlicerLeafSequencerLogic(&object);
 }
 
 //-----------------------------------------------------------------------------
@@ -156,6 +197,11 @@ qSlicerExternalBeamPlanningModuleWidgetPrivate::~qSlicerExternalBeamPlanningModu
   {
     delete this->PlanOptimizerLogic;
     this->PlanOptimizerLogic = nullptr;
+  }
+  if (this->LeafSequencerLogic)
+  {
+    delete this->LeafSequencerLogic;
+    this->LeafSequencerLogic = nullptr;
   }
 }
 
@@ -187,6 +233,164 @@ void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePyRadPlanComboBoxItem
     QStandardItem* item = model->item(index);
     item->setEnabled(this->PyRadPlanAvailable);
     item->setToolTip(toolTip);
+  }
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePlanSettingsSection(PlanSettingsSection& section,
+  qSlicerAbstractPlanParameterEngine* engine, vtkMRMLRTPlanNode* planNode, QString noSettingsToolTip)
+{
+  Q_Q(qSlicerExternalBeamPlanningModuleWidget);
+
+  // Let the engine update its parameters for the plan, e.g. options that depend on the radiation mode.
+  // Done when the settings are shown, not at startup, so only users of an engine wait for slow options.
+  bool parametersUpdated = engine && planNode && engine->updatePlanParameters(planNode);
+  QList<qSlicerAbstractPlanParameterEngine::PlanParameterStruct> parameters = engine ? engine->planParameters()
+    : QList<qSlicerAbstractPlanParameterEngine::PlanParameterStruct>();
+  // Create the widgets when another engine is selected or its parameters were updated
+  QStringList parameterNames = QStringList(engine ? engine->name() : QString());
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+  {
+    parameterNames << parameter.name;
+  }
+  if (parameterNames != section.ParameterNames || parametersUpdated)
+  {
+    section.ParameterNames = parameterNames;
+
+    // Always shown, but disabled for engines without settings
+    section.CollapsibleButton->setEnabled(!parameters.isEmpty());
+    if (parameters.isEmpty())
+    {
+      section.CollapsibleButton->setCollapsed(true);
+    }
+
+    section.ParameterWidgets.clear();
+    while (section.FormLayout->rowCount() > 0)
+    {
+      section.FormLayout->removeRow(0);
+    }
+    for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+    {
+      QWidget* widget = nullptr;
+      switch (parameter.type)
+      {
+        case qSlicerAbstractPlanParameterEngine::SpinBoxParameter:
+          if (parameter.precision == 0)
+          {
+            QSpinBox* spinBox = new QSpinBox();
+            spinBox->setRange(qRound(parameter.minimumValue), qRound(parameter.maximumValue));
+            spinBox->setSingleStep(qMax(1, qRound(parameter.stepSize)));
+            QObject::connect(spinBox, SIGNAL(valueChanged(int)), q, SLOT(planParameterChanged()));
+            widget = spinBox;
+          }
+          else
+          {
+            QDoubleSpinBox* spinBox = new QDoubleSpinBox();
+            spinBox->setDecimals(parameter.precision);
+            spinBox->setRange(parameter.minimumValue, parameter.maximumValue);
+            spinBox->setSingleStep(parameter.stepSize);
+            QObject::connect(spinBox, SIGNAL(valueChanged(double)), q, SLOT(planParameterChanged()));
+            widget = spinBox;
+          }
+          break;
+        case qSlicerAbstractPlanParameterEngine::NumberParameter:
+        case qSlicerAbstractPlanParameterEngine::LineEditParameter:
+        {
+          QLineEdit* lineEdit = new QLineEdit();
+          if (parameter.type == qSlicerAbstractPlanParameterEngine::NumberParameter)
+          {
+            QDoubleValidator* validator = new QDoubleValidator(lineEdit);
+            validator->setNotation(QDoubleValidator::ScientificNotation);
+            validator->setLocale(QLocale::c());
+            lineEdit->setValidator(validator);
+          }
+          QObject::connect(lineEdit, SIGNAL(editingFinished()), q, SLOT(planParameterChanged()));
+          widget = lineEdit;
+          break;
+        }
+        case qSlicerAbstractPlanParameterEngine::ComboBoxParameter:
+        {
+          QComboBox* comboBox = new QComboBox();
+          comboBox->addItems(parameter.options);
+          QObject::connect(comboBox, SIGNAL(currentIndexChanged(int)), q, SLOT(planParameterChanged()));
+          widget = comboBox;
+          break;
+        }
+        case qSlicerAbstractPlanParameterEngine::CheckBoxParameter:
+        {
+          QCheckBox* checkBox = new QCheckBox();
+          QObject::connect(checkBox, SIGNAL(toggled(bool)), q, SLOT(planParameterChanged()));
+          widget = checkBox;
+          break;
+        }
+      }
+      widget->setToolTip(parameter.tooltip);
+      QLabel* label = new QLabel(parameter.label);
+      label->setToolTip(parameter.tooltip);
+      section.FormLayout->addRow(label, widget);
+      section.ParameterWidgets[parameter.name] = widget;
+    }
+  }
+
+  section.CollapsibleButton->setToolTip(parameters.isEmpty() ? noSettingsToolTip : QString());
+
+  // Store all parameters in the plan, then show its values
+  if (engine && planNode)
+  {
+    planNode->DisableModifiedEventOn();
+    engine->setMissingPlanParametersToDefault(planNode);
+    planNode->DisableModifiedEventOff();
+  }
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : parameters)
+  {
+    QWidget* widget = section.ParameterWidgets.value(parameter.name);
+    QString value = engine->planParameter(planNode, parameter.name);
+    const QSignalBlocker blocker(widget);
+    if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
+    {
+      spinBox->setValue(value.toInt());
+    }
+    else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
+    {
+      doubleSpinBox->setValue(value.toDouble());
+    }
+    else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
+    {
+      lineEdit->setText(value);
+    }
+    else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
+    {
+      comboBox->setCurrentIndex(comboBox->findText(value));
+    }
+    else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
+    {
+      checkBox->setChecked(engine->booleanPlanParameter(planNode, parameter.name));
+    }
+  }
+  this->updatePlanParameterVisibility(section, engine, planNode);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidgetPrivate::updatePlanParameterVisibility(PlanSettingsSection& section,
+  qSlicerAbstractPlanParameterEngine* engine, vtkMRMLRTPlanNode* planNode)
+{
+  if (!engine)
+  {
+    return;
+  }
+  for (const qSlicerAbstractPlanParameterEngine::PlanParameterStruct& parameter : engine->planParameters())
+  {
+    QWidget* widget = section.ParameterWidgets.value(parameter.name);
+    if (!widget)
+    {
+      continue;
+    }
+    bool visible = engine->isPlanParameterVisible(planNode, parameter.name);
+    widget->setVisible(visible);
+    if (QWidget* label = section.FormLayout->labelForField(widget))
+    {
+      label->setVisible(visible);
+    }
   }
 }
 
@@ -310,6 +514,22 @@ void qSlicerExternalBeamPlanningModuleWidget::enter()
     "  except Exception: \n"
     "    logging.error(traceback.format_exc()) \n") );
 
+  // Python leaf sequencers
+  context.evalScript( QString(
+    "from LeafSequencers import * \n"
+    "import qSlicerExternalBeamPlanningModuleWidgetsPythonQt as sequencers \n"
+    "import traceback \n"
+    "import logging \n"
+    "try: \n"
+    "  slicer.modules.leafSequencerNames \n"
+    "except AttributeError: \n"
+    "  slicer.modules.leafSequencerNames = [] \n"
+    "for sequencerName in slicer.modules.leafSequencerNames: \n"
+    "  try: \n"
+    "    exec(\"{0}Instance = sequencers.qSlicerScriptedLeafSequencer(None); {0}Instance.setPythonSource({0}.__file__.replace('\\\\\\\\','/')); {0}Instance.self().register()\".format(sequencerName)) \n"
+    "  except Exception: \n"
+    "    logging.error(traceback.format_exc()) \n") );
+
   this->onEnter();
   this->Superclass::enter();
 }
@@ -362,7 +582,8 @@ void qSlicerExternalBeamPlanningModuleWidget::onEnter()
     "_ebpPyRadPlanAvailable = False\n"
     "try:\n"
     " import pyRadPlan\n"
-    " assert pyRadPlan.__version__ == '0.9.0'\n"
+    //TODO: Require pyRadPlan 0.11 once it is released (any version is accepted while developing with pyRadPlan develop)
+    //" assert pyRadPlan.__version__ == '0.9.0'\n"
     " _ebpPyRadPlanAvailable = True\n"
     "except (ImportError, AttributeError, AssertionError):\n"
     " pass\n"));
@@ -411,6 +632,13 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   d->setupUi(this);
   this->Superclass::setup();
 
+  d->DoseEngineSettings.CollapsibleButton = d->CollapsibleButton_DoseEngineSettings;
+  d->DoseEngineSettings.FormLayout = d->formLayout_DoseEngineSettings;
+  d->OptimizerSettings.CollapsibleButton = d->CollapsibleButton_OptimizerSettings;
+  d->OptimizerSettings.FormLayout = d->formLayout_OptimizerSettings;
+  d->LeafSequencerSettings.CollapsibleButton = d->CollapsibleButton_LeafSequencerSettings;
+  d->LeafSequencerSettings.FormLayout = d->formLayout_LeafSequencerSettings;
+
   d->label_SegmentationWarning->setVisible(false);
 
   // Check for matlab dose calculation module //TODO: Re-enable when matlab dose adaptor is created
@@ -433,7 +661,7 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->MRMLNodeComboBox_RtPlan, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(setPlanNode(vtkMRMLNode*)) );
 
   // Plan parameters section
-  connect(d->checkBox_IonPlanFlag, SIGNAL(stateChanged(int)), this, SLOT(ionPlanFlagCheckboxStateChanged(int)));
+  connect(d->comboBox_RadiationMode, SIGNAL(currentIndexChanged(int)), this, SLOT(radiationModeChanged(int)));
 
   connect( d->MRMLNodeComboBox_ReferenceVolume, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(referenceVolumeNodeChanged(vtkMRMLNode*)) );
   connect( d->MRMLNodeComboBox_PlanSegmentation, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(segmentationNodeChanged(vtkMRMLNode*)) );
@@ -468,6 +696,7 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
 
   connect( d->comboBox_DoseEngine, SIGNAL(currentTextChanged(const QString&)), this, SLOT(doseEngineChanged(const QString&)) );
   connect( d->doubleSpinBox_RxDose, SIGNAL(valueChanged(double)), this, SLOT(rxDoseChanged(double)) );
+  connect( d->spinBox_NumberOfFractions, SIGNAL(valueChanged(int)), this, SLOT(numberOfFractionsChanged(int)) );
 
   // Output section
   connect( d->MRMLNodeComboBox_DoseVolume, SIGNAL(currentNodeChanged(vtkMRMLNode*)), this, SLOT(doseVolumeNodeChanged(vtkMRMLNode*)) );
@@ -491,68 +720,9 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->comboBox_PlanOptimizer, SIGNAL(currentTextChanged(const QString&)), this, SLOT(PlanOptimizerChanged(const QString&)));
   connect( d->pushButton_OptimizePlan, SIGNAL(clicked()), this, SLOT(optimizePlanClicked()));
 
-  // IPOPT Advanced Settings: always shown, but only accessible when the IPOPT optimizer is selected
-  // (never accessible if SlicerRT is built without IPOPT), see PlanOptimizerChanged
-#if defined(EXTENSION_BUILDS_IPOPT)
-  this->setIpoptAdvancedSettingsEnabled(false,
-    tr("IPOPT advanced settings are only used by the '%1' optimizer").arg(qSlicerIpoptOptimizer::NAME));
-
-  connect(d->spinBox_Ipopt_max_iter,               SIGNAL(valueChanged(int)),           this, SLOT(ipoptMaxIterChanged(int)));
-  connect(d->spinBox_Ipopt_max_resto_iter,         SIGNAL(valueChanged(int)),           this, SLOT(ipoptMaxRestoIterChanged(int)));
-  connect(d->doubleSpinBox_Ipopt_max_cpu_time,     SIGNAL(valueChanged(double)),        this, SLOT(ipoptMaxCpuTimeChanged(double)));
-  connect(d->lineEdit_Ipopt_tol,                   SIGNAL(editingFinished()),           this, SLOT(ipoptTolChanged()));
-  connect(d->lineEdit_Ipopt_acceptable_tol,        SIGNAL(editingFinished()),           this, SLOT(ipoptAcceptableTolChanged()));
-  connect(d->spinBox_Ipopt_acceptable_iter,        SIGNAL(valueChanged(int)),           this, SLOT(ipoptAcceptableIterChanged(int)));
-  connect(d->comboBox_Ipopt_mu_strategy,           SIGNAL(currentIndexChanged(int)),    this, SLOT(ipoptMuStrategyChanged(int)));
-  connect(d->comboBox_Ipopt_hessian_approximation, SIGNAL(currentIndexChanged(int)),    this, SLOT(ipoptHessianApproximationChanged(int)));
-  connect(d->spinBox_Ipopt_lbfgs_history,          SIGNAL(valueChanged(int)),           this, SLOT(ipoptLbfgsHistoryChanged(int)));
-  connect(d->spinBox_Ipopt_print_level,            SIGNAL(valueChanged(int)),           this, SLOT(ipoptPrintLevelChanged(int)));
-  connect(d->comboBox_Ipopt_linear_solver,         SIGNAL(currentTextChanged(QString)), this, SLOT(ipoptLinearSolverChanged(QString)));
-
-  {
-    // Query IPOPT at runtime for which solvers are actually available.
-    // buildinonly=0: include solvers loadable from shared libs (e.g. HSL).
-    // buildinonly=1: only solvers statically linked into the binary.
-    IpoptLinearSolver available = IpoptGetAvailableLinearSolvers(1);
-    QComboBox* cb = d->comboBox_Ipopt_linear_solver;
-    cb->blockSignals(true);
-    cb->clear();
-    if (available & IPOPTLINEARSOLVER_MUMPS)      cb->addItem("mumps");
-    if (available & IPOPTLINEARSOLVER_PARDISOMKL) cb->addItem("pardisomkl");
-    if (available & IPOPTLINEARSOLVER_PARDISO)    cb->addItem("pardiso");
-    if (available & IPOPTLINEARSOLVER_MA27)       cb->addItem("ma27");
-    if (available & IPOPTLINEARSOLVER_MA57)       cb->addItem("ma57");
-    if (available & IPOPTLINEARSOLVER_MA77)       cb->addItem("ma77");
-    if (available & IPOPTLINEARSOLVER_MA86)       cb->addItem("ma86");
-    if (available & IPOPTLINEARSOLVER_MA97)       cb->addItem("ma97");
-    if (available & IPOPTLINEARSOLVER_SPRAL)      cb->addItem("spral");
-    if (available & IPOPTLINEARSOLVER_WSMP)       cb->addItem("wsmp");
-    if (cb->count() == 0)                         cb->addItem("mumps"); // fallback
-    cb->blockSignals(false);
-  }
-
-  {
-    // Populate with translatable display text; the literal IPOPT option value is stored
-    // as item data and read back via currentData() in the slots below (see currentIndexChanged
-    // connections above), so the UI language cannot affect what gets passed to IPOPT.
-    QComboBox* muCb = d->comboBox_Ipopt_mu_strategy;
-    muCb->blockSignals(true);
-    muCb->clear();
-    muCb->addItem(tr("adaptive"), QString("adaptive"));
-    muCb->addItem(tr("monotone"), QString("monotone"));
-    muCb->blockSignals(false);
-
-    QComboBox* hessianCb = d->comboBox_Ipopt_hessian_approximation;
-    hessianCb->blockSignals(true);
-    hessianCb->clear();
-    hessianCb->addItem(tr("limited-memory"), QString("limited-memory"));
-    hessianCb->addItem(tr("exact"), QString("exact"));
-    hessianCb->blockSignals(false);
-  }
-#else
-  this->setIpoptAdvancedSettingsEnabled(false,
-    tr("IPOPT is not available: SlicerRT was built without IPOPT support (EXTENSION_BUILDS_IPOPT)"));
-#endif
+  // Leaf sequencing
+  connect(d->comboBox_LeafSequencer, SIGNAL(currentTextChanged(const QString&)), this, SLOT(leafSequencerChanged(const QString&)));
+  connect(d->pushButton_SequencePlan, SIGNAL(clicked()), this, SLOT(sequencePlanClicked()));
 
   // Objective Table
   connect(d->pushButton_AddObjective, SIGNAL(clicked()), this, SLOT(addObjectiveClicked()));
@@ -563,6 +733,8 @@ void qSlicerExternalBeamPlanningModuleWidget::setup()
   connect( d->PlanOptimizerLogic, SIGNAL(progressInfoUpdated(QString)), this, SLOT(onOptimizerProgressInfoUpdated(QString)) );
   connect( d->PlanOptimizerLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onOptimizerLogMessageAdded(QString)) );
   connect( d->DoseEngineLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onDoseEngineLogMessageAdded(QString)) );
+  connect( d->LeafSequencerLogic, SIGNAL(progressInfoUpdated(QString)), this, SLOT(onLeafSequencerProgressInfoUpdated(QString)) );
+  connect( d->LeafSequencerLogic, SIGNAL(logMessageAdded(QString)), this, SLOT(onOptimizerLogMessageAdded(QString)) );
 
   // Calculation logs
   d->plainTextEdit_OptimizationLog->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -602,13 +774,15 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
 
   if (!planNode)
   {
+    // Clear the settings of the previous plan
+    this->updateDoseEngineSettings();
+    this->updateOptimizerSettings();
+    this->updateLeafSequencerSettings();
     return;
   }
 
-  // Plan parameters section. The check state is assigned rather than the boolean so that the state
-  // the checkbox reports to the outside world stays correct even when this runs while a click on it
-  // is still being handled, which happens whenever changing the flag modifies the plan
-  d->checkBox_IonPlanFlag->setCheckState(planNode->GetIonPlanFlag() ? Qt::Checked : Qt::Unchecked);
+  // Plan parameters section
+  this->updateRadiationModes();
 
   // None is enabled for the reference volume and segmentation comboboxes, and invalid selection
   // in plan node is set to GUI so that the user needs to select nodes that are then set to the beams.
@@ -654,9 +828,15 @@ void qSlicerExternalBeamPlanningModuleWidget::updateWidgetFromMRML()
   // Populate optimiization engines combobox
   this->updatePlanOptimizers();
 
+  // Populate leaf sequencers combobox
+  this->updateLeafSequencers();
+
   // Set prescription
   d->doubleSpinBox_RxDose->setValue(planNode->GetRxDose());
+  d->spinBox_NumberOfFractions->setValue(planNode->GetNumberOfFractions());
 
+  this->updateDoseEngineDependentWidgets();
+  this->updateDoseEngineSettings();
   this->updateCalculationButtonsState();
   this->updateSegmentationWarning();
 }
@@ -686,6 +866,15 @@ void qSlicerExternalBeamPlanningModuleWidget::updateCalculationButtonsState()
   d->pushButton_CalculateDose->setToolTip(disabledReason);
   d->pushButton_OptimizePlan->setEnabled(hasBeams && planNode->GetInversePlanFlag());
   d->pushButton_OptimizePlan->setToolTip(disabledReason);
+
+  // Sequencing needs the optimized fluence of the beams and the requirements of the sequencer
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  QString sequencingDisabledReason = !sequencer ? tr("No leaf sequencer available")
+    : sequencer->sequencingUnavailableReason(planNode);
+  d->pushButton_SequencePlan->setEnabled(inversePlanning && sequencingDisabledReason.isEmpty());
+  d->pushButton_SequencePlan->setToolTip(sequencingDisabledReason.isEmpty()
+    ? tr("Sequence the optimized fluence of the beams into MLC segments") : sequencingDisabledReason);
 }
 
 //-----------------------------------------------------------------------------
@@ -835,12 +1024,6 @@ void qSlicerExternalBeamPlanningModuleWidget::setPlanNode(vtkMRMLNode* node)
 
   if (planNode)
   {
-    // for a newly created plan add ion plan flag manually
-    if (d->checkBox_IonPlanFlag->isChecked() && !planNode->GetIonPlanFlag())
-    {
-      planNode->SetIonPlanFlag(true);
-    }
-
     // Set inverse flag according to plan
     d->checkBox_InversePlanning->setChecked(planNode->GetInversePlanFlag());
 
@@ -1060,6 +1243,23 @@ void qSlicerExternalBeamPlanningModuleWidget::rxDoseChanged(double value)
 
   planNode->DisableModifiedEventOn();
   planNode->SetRxDose(value);
+  planNode->DisableModifiedEventOff();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::numberOfFractionsChanged(int value)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    qCritical() << Q_FUNC_INFO << ": Invalid RT plan node";
+    return;
+  }
+
+  planNode->DisableModifiedEventOn();
+  planNode->SetNumberOfFractions(value);
   planNode->DisableModifiedEventOff();
 }
 
@@ -1362,7 +1562,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updateIsocenterPosition()
 }
 
 //------------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ionPlanFlagCheckboxStateChanged(int state)
+void qSlicerExternalBeamPlanningModuleWidget::radiationModeChanged(int index)
 {
   Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
@@ -1373,59 +1573,121 @@ void qSlicerExternalBeamPlanningModuleWidget::ionPlanFlagCheckboxStateChanged(in
     return;
   }
 
-  // Only remove the beams if the ion plan flag is actually changing. This handler also runs when
-  // the checkbox is being silently synced to a plan's already-persisted flag (e.g. right after
-  // loading a plan from DICOM), in which case the existing beams must be left alone (see issue #333)
-  bool ionPlanFlagChanged = (planNode->GetIonPlanFlag() != static_cast<bool>(state));
-  if (ionPlanFlagChanged)
+  std::string radiationMode = d->comboBox_RadiationMode->itemData(index).toString().toStdString();
+  if (radiationMode.empty() || radiationMode == planNode->GetRadiationMode())
   {
-    // Deleting every beam in the plan is not something the user can undo, and the checkbox is easy
-    // to hit by accident, so ask for confirmation whenever there is anything to lose
+    return;
+  }
+
+  // Ion beams and conventional beams are different node types, so switching between ion and
+  // non-ion modes removes the beams. Switching e.g. from protons to carbon keeps them.
+  // A mode that is not known as ion or non-ion keeps the beam type
+  bool ionPlan = vtkMRMLRTPlanNode::IsIonRadiationMode(radiationMode);
+  if (ionPlan != planNode->GetIonPlanFlag())
+  {
+    // Deleting every beam in the plan is not something the user can undo, so ask for confirmation
     if (planNode->GetNumberOfBeams() > 0)
     {
-      QString message = tr("Ion beams and conventional beams are different types of object that cannot be "
-        "converted into one another, so changing this option deletes every beam currently in plan '%1'.\n\n"
-        "Do you want to continue?").arg(planNode->GetName());
+      QString message = tr("Ion beams and conventional beams are different types of objects that cannot be "
+        "converted into one another, so changing between an ion and a non-ion radiation mode deletes every "
+        "beam currently in plan '%1'.\n\nDo you want to continue?").arg(planNode->GetName());
       QMessageBox::StandardButton answer = QMessageBox::question(
         this, tr("Delete all beams in the plan?"), message,
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
       if (answer != QMessageBox::Yes)
       {
-        // Put the checkbox back the way it was without running this handler again. The check state
-        // has to be assigned rather than the boolean, because a checkbox only refreshes the state it
-        // reports to the outside world when it is not in the middle of handling a click. Assigning
-        // the boolean from here would leave it remembering the state the user just tried to set, and
-        // the next click would then look like no change at all and be silently swallowed
-        const QSignalBlocker blocker(d->checkBox_IonPlanFlag);
-        d->checkBox_IonPlanFlag->setCheckState(planNode->GetIonPlanFlag() ? Qt::Checked : Qt::Unchecked);
+        const QSignalBlocker blocker(d->comboBox_RadiationMode);
+        d->comboBox_RadiationMode->setCurrentIndex(
+          d->comboBox_RadiationMode->findData(QString::fromStdString(planNode->GetRadiationMode())));
         return;
       }
     }
-
-    // delete all beams
     planNode->RemoveAllBeams();
-  }
 
-  // update beam parameters for ion plan
-  qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
-    qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
-
-  for (qSlicerDoseEnginePluginHandler::DoseEngineListType::iterator engineIt = engines.begin();
-    engineIt != engines.end(); ++engineIt)
-  {
-    if ((*engineIt)->canDoIonPlan())
+    // Update beam parameters for ion plan
+    qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
+      qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
+    for (qSlicerAbstractDoseEngine* engine : engines)
     {
-      (*engineIt)->updateBeamParametersForIonPlan(state);
+      if (engine->canDoIonPlan())
+      {
+        engine->updateBeamParametersForIonPlan(ionPlan);
+      }
     }
   }
 
-  this->updateDoseEngines();
-
-  // set ion plan flag in plan
+  // Also sets the ion plan flag. The plan modification updates the dose engine list.
   //TODO: Throws error if any beam in the plan is not fully initialized (e.g., missing ScanSpotTableNode).
-  //      Calling SetIonPlanFlag(state) triggers beam visualization (CreateBeamPolyData), which fails if setup is incomplete.
-  //      Ensure all beams are fully configured before setting this flag to true.
-  planNode->SetIonPlanFlag(state);
+  //      Setting the ion plan flag (here through SetRadiationMode) triggers beam visualization (CreateBeamPolyData),
+  //      which fails if setup is incomplete. Ensure all beams are fully configured before setting this flag to true.
+  planNode->SetRadiationMode(radiationMode);
+}
+
+//------------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateRadiationModes()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+
+  // Modes of all registered dose engines and the plan's mode
+  QString planMode = QString::fromStdString(planNode->GetRadiationMode());
+  QStringList availableModes;
+  for (qSlicerAbstractDoseEngine* engine : qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines())
+  {
+    availableModes << engine->supportedRadiationModes();
+  }
+  availableModes << planMode;
+  availableModes.removeDuplicates();
+  // Photons and protons first, then other ion modes, then other non-ion modes.
+  // Within a group the engines' order is kept. Unknown modes are skipped.
+  static QStringList warnedUnknownModes;
+  QStringList nonIonModes, ionModes;
+  for (const QString& mode : availableModes)
+  {
+    if (vtkMRMLRTPlanNode::IsNonIonRadiationMode(mode.toStdString()))
+    {
+      nonIonModes << mode;
+    }
+    else if (vtkMRMLRTPlanNode::IsIonRadiationMode(mode.toStdString()))
+    {
+      ionModes << mode;
+    }
+    else if (!warnedUnknownModes.contains(mode))
+    {
+      qWarning() << Q_FUNC_INFO << ": Unknown radiation mode" << mode << "of a dose engine is not offered";
+      warnedUnknownModes << mode;
+    }
+  }
+  QStringList modes = ionModes + nonIonModes;
+  for (const QString& commonMode : { QString("protons"), QString("photons") })
+  {
+    if (modes.removeOne(commonMode))
+    {
+      modes.prepend(commonMode);
+    }
+  }
+
+  const QSignalBlocker blocker(d->comboBox_RadiationMode);
+  QStringList currentModes;
+  for (int i = 0; i < d->comboBox_RadiationMode->count(); ++i)
+  {
+    currentModes << d->comboBox_RadiationMode->itemData(i).toString();
+  }
+  if (currentModes.join(",") != modes.join(","))
+  {
+    d->comboBox_RadiationMode->clear();
+    for (const QString& mode : modes)
+    {
+      d->comboBox_RadiationMode->addItem(
+        QString::fromStdString(vtkMRMLRTPlanNode::GetRadiationModeDisplayName(mode.toStdString())), mode);
+    }
+  }
+  d->comboBox_RadiationMode->setCurrentIndex(d->comboBox_RadiationMode->findData(planMode));
 }
 
 //-----------------------------------------------------------------------------
@@ -1449,6 +1711,7 @@ void qSlicerExternalBeamPlanningModuleWidget::inversePlanningCheckboxStateChange
 
   // Update Optimization engines
   this->updatePlanOptimizers();
+  this->updateLeafSequencers();
 }
 
 //-----------------------------------------------------------------------------
@@ -1463,19 +1726,14 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
     return;
   }
 
-  //Check if Ion Plan is selected
-  bool ionPlan = d->checkBox_IonPlanFlag->isChecked();
+  QString radiationMode = QString::fromStdString(planNode->GetRadiationMode());
 
   //Check if Inverse Planning is selected
   bool inversePlanning = d->checkBox_InversePlanning->isChecked();
 
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's engine, as the plan may have changed even if the list did not
   qSlicerDoseEnginePluginHandler::DoseEngineListType engines =
     qSlicerDoseEnginePluginHandler::instance()->registeredDoseEngines();
-  if (!ionPlan && !inversePlanning && engines.size() == d->comboBox_DoseEngine->count())
-  {
-    return;
-  }
 
   d->comboBox_DoseEngine->blockSignals(true);
   d->comboBox_DoseEngine->clear();
@@ -1483,8 +1741,8 @@ void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngines()
   for (qSlicerDoseEnginePluginHandler::DoseEngineListType::iterator engineIt = engines.begin();
     engineIt != engines.end(); ++engineIt)
   {
-    // Check if ion plan or inverse planning is active and if yes skip engines that can't do it
-    if ((ionPlan && !(*engineIt)->canDoIonPlan()) || (inversePlanning && !(*engineIt)->isInverse()))
+    // Skip engines that don't support the plan's radiation mode or inverse planning if active
+    if (!(*engineIt)->supportedRadiationModes().contains(radiationMode) || (inversePlanning && !(*engineIt)->isInverse()))
     {
         continue;
     }
@@ -1537,16 +1795,9 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
     return;
   }
 
-  //Check if Inverse Planning is selected
-  bool inversePlanning = d->checkBox_InversePlanning->isChecked();
-
-  //Skip update if inverse planning is not active and all registered engines are already in the combobox
+  // Always refill and select the plan's optimizer, as the plan may have changed even if the list did not
   qSlicerPlanOptimizerPluginHandler::PlanOptimizerListType engines =
     qSlicerPlanOptimizerPluginHandler::instance()->registeredPlanOptimizers();
-  if (!inversePlanning && engines.size() == d->comboBox_PlanOptimizer->count())
-  {
-    return;
-  }
 
   d->comboBox_PlanOptimizer->blockSignals(true);
   d->comboBox_PlanOptimizer->clear();
@@ -1584,6 +1835,7 @@ void qSlicerExternalBeamPlanningModuleWidget::updatePlanOptimizers()
   // Apply engine selection (signals are blocked, plus if first index has been selected and it has
   // not been applied, then it needs to be done now)
   this->PlanOptimizerChanged(d->comboBox_PlanOptimizer->currentText());
+  this->updateOptimizerSettings();
 
   d->updatePyRadPlanComboBoxItems();
   d->comboBox_PlanOptimizer->blockSignals(false);
@@ -1620,7 +1872,30 @@ void qSlicerExternalBeamPlanningModuleWidget::doseEngineChanged(const QString &t
   planNode->SetDoseEngineName(selectedEngine->name().toUtf8().constData());
   planNode->DisableModifiedEventOff();
 
-  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(selectedEngine->supportsBodySegment());
+  this->updateDoseEngineDependentWidgets();
+  this->updateDoseEngineSettings();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngineDependentWidgets()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractDoseEngine* engine = (planNode && planNode->GetDoseEngineName())
+    ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  if (!engine)
+  {
+    return;
+  }
+
+  d->MRMLSegmentSelectorWidget_BodyStructure->setEnabled(engine->supportsBodySegment());
+
+  bool usesFractions = engine->usesNumberOfFractions();
+  d->label_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setEnabled(usesFractions);
+  d->spinBox_NumberOfFractions->setToolTip(usesFractions ? tr("Number of fractions of the plan")
+    : tr("'%1' does not use the number of fractions").arg(engine->name()));
 }
 
 //-----------------------------------------------------------------------------
@@ -2055,14 +2330,145 @@ void qSlicerExternalBeamPlanningModuleWidget::PlanOptimizerChanged(const QString
   planNode->SetPlanOptimizerName(selectedEngine->name().toUtf8().constData());
   planNode->DisableModifiedEventOff();
 
-#if defined(EXTENSION_BUILDS_IPOPT)
-  bool ipoptSelected = (text == qSlicerIpoptOptimizer::NAME);
-  this->setIpoptAdvancedSettingsEnabled(ipoptSelected, ipoptSelected ? QString()
-    : tr("IPOPT advanced settings are only used by the '%1' optimizer").arg(qSlicerIpoptOptimizer::NAME));
-#endif
+  this->updateOptimizerSettings();
 
   selectedEngine->setAvailableObjectives();
   d->ObjectivesTableWidget->deleteObjectivesTable();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateLeafSequencers()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+
+  // Always refill and select the plan's sequencer, as the plan may have changed even if the list did not.
+  // Only sequencers of the plan's radiation mode are offered.
+  QString radiationMode = QString::fromStdString(planNode->GetRadiationMode());
+  QSignalBlocker blocker(d->comboBox_LeafSequencer);
+  d->comboBox_LeafSequencer->clear();
+  for (qSlicerAbstractLeafSequencer* sequencer : qSlicerLeafSequencerPluginHandler::instance()->registeredLeafSequencers())
+  {
+    if (sequencer->supportedRadiationModes().contains(radiationMode))
+    {
+      d->comboBox_LeafSequencer->addItem(sequencer->name());
+    }
+  }
+
+  // Without a sequencer for the plan's radiation mode, there is nothing to show
+  d->CollapsibleButton_LeafSequencing->setVisible(d->comboBox_LeafSequencer->count() > 0);
+  if (d->comboBox_LeafSequencer->count() == 0)
+  {
+    this->updateLeafSequencerSettings();
+    return;
+  }
+
+  // Select the plan's sequencer, or the first one if it has none
+  int index = d->comboBox_LeafSequencer->findText(
+    planNode->GetLeafSequencerName() ? QString::fromUtf8(planNode->GetLeafSequencerName()) : QString());
+  d->comboBox_LeafSequencer->setCurrentIndex(index >= 0 ? index : 0);
+  // Apply the selection, as signals are blocked
+  this->leafSequencerChanged(d->comboBox_LeafSequencer->currentText());
+  this->updateLeafSequencerSettings();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::leafSequencerChanged(const QString& text)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!planNode)
+  {
+    return;
+  }
+  if (planNode->GetLeafSequencerName() && text == QString::fromUtf8(planNode->GetLeafSequencerName()))
+  {
+    return;
+  }
+
+  qSlicerAbstractLeafSequencer* sequencer = qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(text);
+  if (!sequencer)
+  {
+    qCritical() << Q_FUNC_INFO << ": Failed to access leaf sequencer with name" << text;
+    return;
+  }
+
+  // Remove the settings of the previous sequencer
+  qSlicerAbstractLeafSequencer* previousSequencer = planNode->GetLeafSequencerName()
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  planNode->DisableModifiedEventOn();
+  if (previousSequencer)
+  {
+    previousSequencer->removePlanParameters(planNode);
+  }
+  planNode->SetLeafSequencerName(sequencer->name().toUtf8().constData());
+  planNode->DisableModifiedEventOff();
+
+  this->updateLeafSequencerSettings();
+  this->updateCalculationButtonsState();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::sequencePlanClicked()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  if (!sequencer)
+  {
+    d->label_LeafSequencingStatus->setText(tr("No leaf sequencer selected"));
+    return;
+  }
+
+  QElapsedTimer time;
+  time.start();
+  QApplication::setOverrideCursor(QCursor(Qt::BusyCursor));
+
+  // Messages go to the optimization log, which shows the whole inverse planning workflow
+  d->CollapsibleButton_OptimizationLog->setCollapsed(false);
+  d->plainTextEdit_OptimizationLog->appendPlainText(tr("Starting leaf sequencing of plan '%1' using %2")
+    .arg(QString::fromUtf8(planNode->GetName())).arg(sequencer->name()));
+  d->label_LeafSequencingStatus->setText(tr("Starting leaf sequencing..."));
+
+  d->RunningLeafSequencer = sequencer;
+  this->lockWidgetsWhileRunning(d->CollapsibleButton_Optimization,
+    { d->label_LeafSequencingStatus, d->CollapsibleButton_OptimizationLog });
+  d->pushButton_SequencePlan->setEnabled(false);
+
+  QString errorMessage = d->LeafSequencerLogic->sequencePlan(planNode);
+
+  d->RunningLeafSequencer = nullptr;
+  this->unlockWidgetsAfterRunning();
+  this->updateCalculationButtonsState();
+
+  QString message = errorMessage.isEmpty()
+    ? tr("Leaf sequencing finished in %1 s").arg(time.elapsed() / 1000.0)
+    : tr("ERROR: %1").arg(errorMessage);
+  if (!errorMessage.isEmpty())
+  {
+    qCritical() << Q_FUNC_INFO << ": " << message;
+  }
+  d->label_LeafSequencingStatus->setText(message);
+  d->plainTextEdit_OptimizationLog->appendPlainText(message);
+
+  QApplication::restoreOverrideCursor();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::onLeafSequencerProgressInfoUpdated(QString info)
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  d->label_LeafSequencingStatus->setText(tr("Leaf sequencing in progress: ") + info);
+  QApplication::processEvents();
 }
 
 //-----------------------------------------------------------------------------
@@ -2102,19 +2508,6 @@ void qSlicerExternalBeamPlanningModuleWidget::onOptimizerProgressInfoUpdated(QSt
     d->label_OptimizationStatus->setText(tr("Optimization in progress: ") + info);
   }
   QApplication::processEvents();
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::setIpoptAdvancedSettingsEnabled(bool enabled, const QString& disabledReason)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-
-  d->CollapsibleButton_IpoptAdvancedSettings->setEnabled(enabled);
-  d->CollapsibleButton_IpoptAdvancedSettings->setToolTip(enabled ? QString() : disabledReason);
-  if (!enabled)
-  {
-    d->CollapsibleButton_IpoptAdvancedSettings->setCollapsed(true);
-  }
 }
 
 //-----------------------------------------------------------------------------
@@ -2226,107 +2619,114 @@ void qSlicerExternalBeamPlanningModuleWidget::saveAvailableObjectives()
     qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName());
 }
 
-#if defined(EXTENSION_BUILDS_IPOPT)
 //-----------------------------------------------------------------------------
-// IPOPT Advanced Settings slot implementations
-//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateDoseEngineSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
 
-namespace {
-  qSlicerIpoptOptimizer* getIpoptOptimizer()
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractDoseEngine* engine = (planNode && planNode->GetDoseEngineName())
+    ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  QString noSettingsToolTip = planNode ? tr("The selected dose engine has no settings") : QString();
+  d->updatePlanSettingsSection(d->DoseEngineSettings, engine, planNode, noSettingsToolTip);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateOptimizerSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractPlanOptimizer* optimizer = (planNode && planNode->GetPlanOptimizerName())
+    ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
+  // Without inverse planning the tooltip of the disabled optimization section is shown instead
+  QString noSettingsToolTip = (planNode && planNode->GetInversePlanFlag())
+    ? tr("The selected optimizer has no settings") : QString();
+  d->updatePlanSettingsSection(d->OptimizerSettings, optimizer, planNode, noSettingsToolTip);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::updateLeafSequencerSettings()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  qSlicerAbstractLeafSequencer* sequencer = (planNode && planNode->GetLeafSequencerName())
+    ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  // Without inverse planning the tooltip of the disabled optimization section is shown instead
+  QString noSettingsToolTip = (planNode && planNode->GetInversePlanFlag())
+    ? tr("The selected leaf sequencer has no settings") : QString();
+  d->updatePlanSettingsSection(d->LeafSequencerSettings, sequencer, planNode, noSettingsToolTip);
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerExternalBeamPlanningModuleWidget::planParameterChanged()
+{
+  Q_D(qSlicerExternalBeamPlanningModuleWidget);
+
+  QWidget* widget = qobject_cast<QWidget*>(this->sender());
+  vtkMRMLRTPlanNode* planNode = vtkMRMLRTPlanNode::SafeDownCast(d->MRMLNodeComboBox_RtPlan->currentNode());
+  if (!widget || !planNode)
   {
-    return qobject_cast<qSlicerIpoptOptimizer*>(
-      qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(qSlicerIpoptOptimizer::NAME));
+    return;
   }
-}
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_iter", value);
-}
+  // The widget belongs to the dose engine, optimizer or leaf sequencer settings
+  qSlicerExternalBeamPlanningModuleWidgetPrivate::PlanSettingsSection* section = nullptr;
+  qSlicerAbstractPlanParameterEngine* engine = nullptr;
+  if (d->DoseEngineSettings.ParameterWidgets.values().contains(widget))
+  {
+    section = &d->DoseEngineSettings;
+    engine = planNode->GetDoseEngineName()
+      ? qSlicerDoseEnginePluginHandler::instance()->doseEngineByName(planNode->GetDoseEngineName()) : nullptr;
+  }
+  else if (d->OptimizerSettings.ParameterWidgets.values().contains(widget))
+  {
+    section = &d->OptimizerSettings;
+    engine = planNode->GetPlanOptimizerName()
+      ? qSlicerPlanOptimizerPluginHandler::instance()->PlanOptimizerByName(planNode->GetPlanOptimizerName()) : nullptr;
+  }
+  else if (d->LeafSequencerSettings.ParameterWidgets.values().contains(widget))
+  {
+    section = &d->LeafSequencerSettings;
+    engine = planNode->GetLeafSequencerName()
+      ? qSlicerLeafSequencerPluginHandler::instance()->leafSequencerByName(planNode->GetLeafSequencerName()) : nullptr;
+  }
+  if (!section || !engine)
+  {
+    return;
+  }
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxRestoIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_resto_iter", value);
-}
+  QString name = section->ParameterWidgets.key(widget);
+  QVariant value;
+  if (QSpinBox* spinBox = qobject_cast<QSpinBox*>(widget))
+  {
+    value = spinBox->value();
+  }
+  else if (QDoubleSpinBox* doubleSpinBox = qobject_cast<QDoubleSpinBox*>(widget))
+  {
+    value = doubleSpinBox->value();
+  }
+  else if (QLineEdit* lineEdit = qobject_cast<QLineEdit*>(widget))
+  {
+    value = lineEdit->text().trimmed();
+  }
+  else if (QComboBox* comboBox = qobject_cast<QComboBox*>(widget))
+  {
+    value = comboBox->currentText();
+  }
+  else if (QCheckBox* checkBox = qobject_cast<QCheckBox*>(widget))
+  {
+    value = checkBox->isChecked();
+  }
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMaxCpuTimeChanged(double value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("max_cpu_time", value);
-}
+  planNode->DisableModifiedEventOn();
+  engine->setPlanParameter(planNode, name, value);
+  planNode->DisableModifiedEventOff();
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptTolChanged()
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  bool ok;
-  double val = d->lineEdit_Ipopt_tol->text().toDouble(&ok);
-  if (ok)
-    if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-      opt->setOption("tol", val);
-}
+  // Update which settings are shown, e.g. the solver specific ones when the solver changes
+  d->updatePlanParameterVisibility(*section, engine, planNode);
 
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptAcceptableTolChanged()
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  bool ok;
-  double val = d->lineEdit_Ipopt_acceptable_tol->text().toDouble(&ok);
-  if (ok)
-    if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-      opt->setOption("acceptable_tol", val);
+  // A setting can decide whether the plan can be sequenced, e.g. the leaf width
+  this->updateCalculationButtonsState();
 }
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptAcceptableIterChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("acceptable_iter", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptMuStrategyChanged(int index)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  Q_UNUSED(index);
-  QString value = d->comboBox_Ipopt_mu_strategy->currentData().toString();
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("mu_strategy", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptHessianApproximationChanged(int index)
-{
-  Q_D(qSlicerExternalBeamPlanningModuleWidget);
-  Q_UNUSED(index);
-  QString value = d->comboBox_Ipopt_hessian_approximation->currentData().toString();
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("hessian_approximation", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptLbfgsHistoryChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("limited_memory_max_history", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptPrintLevelChanged(int value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("print_level", value);
-}
-
-//-----------------------------------------------------------------------------
-void qSlicerExternalBeamPlanningModuleWidget::ipoptLinearSolverChanged(const QString& value)
-{
-  if (qSlicerIpoptOptimizer* opt = getIpoptOptimizer())
-    opt->setOption("linear_solver", value);
-}
-#endif

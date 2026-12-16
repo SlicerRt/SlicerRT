@@ -57,6 +57,9 @@ Ontario with funds provided by the Ontario Ministry of Health and Long-Term Care
 #include <QCheckBox>
 #include <QComboBox>
 
+// STD includes
+#include <map>
+
 //----------------------------------------------------------------------------
 double qSlicerAbstractDoseEngine::DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM = 16.0;
 
@@ -95,7 +98,7 @@ qSlicerAbstractDoseEnginePrivate::qSlicerAbstractDoseEnginePrivate(qSlicerAbstra
 
 //----------------------------------------------------------------------------
 qSlicerAbstractDoseEngine::qSlicerAbstractDoseEngine(QObject* parent)
-  : Superclass(parent)
+  : Superclass("DoseEngine", parent)
   , m_Name(QString())
   , d_ptr( new qSlicerAbstractDoseEnginePrivate(*this) )
 {
@@ -183,6 +186,30 @@ bool qSlicerAbstractDoseEngine::isCancelRequested() const
   return this->m_CancelRequested;
 }
 
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::usesNumberOfFractions() const
+{
+  return this->m_UsesNumberOfFractions;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setUsesNumberOfFractions(bool usesNumberOfFractions)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set usesNumberOfFractions by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+QStringList qSlicerAbstractDoseEngine::supportedRadiationModes() const
+{
+  return this->m_SupportedRadiationModes;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setSupportedRadiationModes(QStringList supportedRadiationModes)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set supportedRadiationModes by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {
@@ -262,6 +289,11 @@ QString qSlicerAbstractDoseEngine::calculateDose(vtkMRMLRTBeamNode* beamNode)
   std::string resultDoseNodeName = std::string(beamNode->GetName()) + "_Dose";
   resultDoseVolumeNode->SetName(resultDoseNodeName.c_str());
 
+  // Store all plan parameters in the plan, so the scene records the values used.
+  // Engines may define them only when updated, e.g. when the module was not shown.
+  this->updatePlanParameters(parentPlanNode);
+  this->setMissingPlanParametersToDefault(parentPlanNode);
+
   // Calculate dose
   QString errorMessage = this->calculateDoseUsingEngine(beamNode, resultDoseVolumeNode);
   if (errorMessage.isEmpty())
@@ -338,10 +370,48 @@ QString qSlicerAbstractDoseEngine::calculateDoseInfluenceMatrix(vtkMRMLRTBeamNod
   // Remove past intermediate results for beam before calculating dose again
   this->removeIntermediateResults(beamNode);
 
+  // Store all plan parameters in the plan, so the scene records the values used.
+  // Engines may define them only when updated, e.g. when the module was not shown.
+  this->updatePlanParameters(parentPlanNode);
+  this->setMissingPlanParametersToDefault(parentPlanNode);
+
+  // Settings of the calculation, stored with the matrix on success
+  std::map<std::string, std::string> matrixAttributes;
+  matrixAttributes["DoseEngine"] = this->name().toStdString();
+  matrixAttributes["RadiationMode"] = parentPlanNode->GetRadiationMode();
+  double isocenter[3] = { 0.0, 0.0, 0.0 };
+  parentPlanNode->GetIsocenterPosition(isocenter);
+  matrixAttributes["Isocenter"] = QString("%1 %2 %3").arg(isocenter[0], 0, 'g', 17)
+    .arg(isocenter[1], 0, 'g', 17).arg(isocenter[2], 0, 'g', 17).toStdString();
+  matrixAttributes["GantryAngle"] = QString::number(beamNode->GetGantryAngle(), 'g', 17).toStdString();
+  matrixAttributes["CouchAngle"] = QString::number(beamNode->GetCouchAngle(), 'g', 17).toStdString();
+  std::string settingsPrefix = this->planParameterAttributeName(QString()).toStdString();
+  for (const std::string& attributeName : parentPlanNode->GetAttributeNames())
+  {
+    // Settings of this engine, i.e. attributes starting with the prefix. Stored by parameter name only,
+    // as the engine is stored separately.
+    if (attributeName.rfind(settingsPrefix, 0) == 0)
+    {
+      matrixAttributes[attributeName.substr(settingsPrefix.size())] = parentPlanNode->GetAttribute(attributeName.c_str());
+    }
+  }
+
   // Calculate dose
   QString errorMessage = this->calculateDoseInfluenceMatrixUsingEngine(beamNode);
-  
-  return errorMessage;
+  if (!errorMessage.isEmpty())
+  {
+    return errorMessage;
+  }
+
+  // Store the settings with the matrix, so optimizers and sequencers can recreate its bixels.
+  // Those of the previous matrix were removed when the engine set the new one.
+  const std::string matrixPrefix = vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX;
+  for (const auto& attribute : matrixAttributes)
+  {
+    beamNode->SetAttribute((matrixPrefix + attribute.first).c_str(), attribute.second.c_str());
+  }
+
+  return QString();
 }
 
 //---------------------------------------------------------------------------
