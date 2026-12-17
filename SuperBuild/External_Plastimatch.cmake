@@ -27,13 +27,13 @@ if(NOT DEFINED ${proj}_DIR AND NOT ${CMAKE_PROJECT_NAME}_USE_SYSTEM_${proj})
 
   ExternalProject_SetIfNotDefined(
     ${CMAKE_PROJECT_NAME}_${proj}_GIT_REPOSITORY
-    "https://github.com/SlicerRT/plastimatch.git"
+    "https://github.com/hjmjohnson/plastimatch.git"
     QUIET
     )
 
   ExternalProject_SetIfNotDefined(
     ${CMAKE_PROJECT_NAME}_${proj}_GIT_TAG
-    "4df47e4613640e9501876fecb3e3a45a3a531d1d" # Branch slicerrt-1.10.0-2024.10.30-5036f97b
+    "85eec288fe41ac52acbd6b127b274a20fd980302" # SlicerRT/plastimatch#5 (ITK 6 support) on slicerrt-1.10.0-2024.10.30-5036f97b
     QUIET
     )
 
