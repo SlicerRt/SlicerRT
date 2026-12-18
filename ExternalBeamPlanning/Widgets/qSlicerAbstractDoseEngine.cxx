@@ -210,6 +210,30 @@ void qSlicerAbstractDoseEngine::setSupportedRadiationModes(QStringList supported
   qCritical() << Q_FUNC_INFO << ": Cannot set supportedRadiationModes by method, only in constructor";
 }
 
+//-----------------------------------------------------------------------------
+QString qSlicerAbstractDoseEngine::totalDoseVolumeNameSuffix() const
+{
+  return this->m_TotalDoseVolumeNameSuffix;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setTotalDoseVolumeNameSuffix(QString totalDoseVolumeNameSuffix)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set totalDoseVolumeNameSuffix by method, only in constructor";
+}
+
+//-----------------------------------------------------------------------------
+bool qSlicerAbstractDoseEngine::useRelativeDoseColorTable() const
+{
+  return this->m_UseRelativeDoseColorTable;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerAbstractDoseEngine::setUseRelativeDoseColorTable(bool useRelativeDoseColorTable)
+{
+  qCritical() << Q_FUNC_INFO << ": Cannot set useRelativeDoseColorTable by method, only in constructor";
+}
+
 //----------------------------------------------------------------------------
 void qSlicerAbstractDoseEngine::registerBeamParametersTabWidget(qMRMLBeamParametersTabWidget* tabWidget)
 {
@@ -521,15 +545,17 @@ void qSlicerAbstractDoseEngine::addResultDose(vtkMRMLScalarVolumeNode* resultDos
     vtkMRMLScalarVolumeDisplayNode* doseScalarVolumeDisplayNode = vtkMRMLScalarVolumeDisplayNode::SafeDownCast(resultDose->GetVolumeDisplayNode());
 
     // Set colormap to dose
-    vtkMRMLColorTableNode* defaultDoseColorTable = vtkSlicerIsodoseModuleLogic::CreateDefaultDoseColorTable(resultDose->GetScene());
-    if (defaultDoseColorTable)
+    vtkMRMLColorTableNode* doseColorTable = this->m_UseRelativeDoseColorTable
+      ? vtkSlicerIsodoseModuleLogic::CreateRelativeDoseColorTable(resultDose->GetScene())
+      : vtkSlicerIsodoseModuleLogic::CreateDefaultDoseColorTable(resultDose->GetScene());
+    if (doseColorTable)
     {
-      doseScalarVolumeDisplayNode->SetAndObserveColorNodeID(defaultDoseColorTable->GetID());
+      doseScalarVolumeDisplayNode->SetAndObserveColorNodeID(doseColorTable->GetID());
     }
     else
     {
       doseScalarVolumeDisplayNode->SetAndObserveColorNodeID("vtkMRMLColorTableNodeRainbow");
-      qCritical() << Q_FUNC_INFO << ": Failed to get default dose color table";
+      qCritical() << Q_FUNC_INFO << ": Failed to get dose color table";
     }
 
     vtkMRMLRTPlanNode* planNode = beamNode->GetParentPlanNode();

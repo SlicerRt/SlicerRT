@@ -89,6 +89,14 @@ public:
   /// \sa supportedRadiationModes
   void setSupportedRadiationModes(QStringList supportedRadiationModes) override;
 
+  /// Set the suffix of the total dose volume name
+  /// \sa totalDoseVolumeNameSuffix
+  void setTotalDoseVolumeNameSuffix(QString totalDoseVolumeNameSuffix) override;
+
+  /// Set whether the doses are shown with the relative dose color table
+  /// \sa useRelativeDoseColorTable
+  void setUseRelativeDoseColorTable(bool useRelativeDoseColorTable) override;
+
   /// Call updatePlanParameters of the Python dose engine (optional)
   bool updatePlanParameters(vtkMRMLRTPlanNode* planNode) override;
 

@@ -53,6 +53,8 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
   Q_PROPERTY(bool usesNumberOfFractions READ usesNumberOfFractions WRITE setUsesNumberOfFractions)
   Q_PROPERTY(QStringList supportedRadiationModes READ supportedRadiationModes WRITE setSupportedRadiationModes)
+  Q_PROPERTY(QString totalDoseVolumeNameSuffix READ totalDoseVolumeNameSuffix WRITE setTotalDoseVolumeNameSuffix)
+  Q_PROPERTY(bool useRelativeDoseColorTable READ useRelativeDoseColorTable WRITE setUseRelativeDoseColorTable)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
@@ -116,6 +118,18 @@ public:
 
   /// Set the supported radiation modes
   virtual void setSupportedRadiationModes(QStringList supportedRadiationModes);
+
+  /// Appended to the plan name for the total dose volume, if the module creates it
+  QString totalDoseVolumeNameSuffix()const;
+
+  /// Set the suffix of the total dose volume name
+  virtual void setTotalDoseVolumeNameSuffix(QString totalDoseVolumeNameSuffix);
+
+  /// Show the doses with the relative dose color table, as the optimized dose, instead of the default dose color table
+  bool useRelativeDoseColorTable()const;
+
+  /// Set whether the doses are shown with the relative dose color table
+  virtual void setUseRelativeDoseColorTable(bool useRelativeDoseColorTable);
 
 // Dose calculation related functions
 public:
@@ -351,6 +365,12 @@ protected:
 
   /// Radiation modes the engine supports. Empty by default, \sa supportedRadiationModes
   QStringList m_SupportedRadiationModes;
+
+  /// Suffix of the total dose volume name, \sa totalDoseVolumeNameSuffix
+  QString m_TotalDoseVolumeNameSuffix = "_TotalDose";
+
+  /// Whether the doses are shown with the relative dose color table, \sa useRelativeDoseColorTable
+  bool m_UseRelativeDoseColorTable = false;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

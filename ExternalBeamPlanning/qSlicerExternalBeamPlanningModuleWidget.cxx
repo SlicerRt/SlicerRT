@@ -2066,7 +2066,7 @@ void qSlicerExternalBeamPlanningModuleWidget::calculateDoseClicked()
       return;
     }
     newDoseVolume = vtkSmartPointer<vtkMRMLScalarVolumeNode>::New();
-    std::string newDoseVolumeName = std::string(planNode->GetName()) + "_TotalDose";
+    std::string newDoseVolumeName = std::string(planNode->GetName()) + selectedEngine->totalDoseVolumeNameSuffix().toStdString();
     newDoseVolume->SetName(newDoseVolumeName.c_str());
     this->mrmlScene()->AddNode(newDoseVolume);
 

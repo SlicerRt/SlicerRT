@@ -238,6 +238,18 @@ void qSlicerScriptedDoseEngine::setSupportedRadiationModes(QStringList supported
 }
 
 //-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setTotalDoseVolumeNameSuffix(QString totalDoseVolumeNameSuffix)
+{
+  this->m_TotalDoseVolumeNameSuffix = totalDoseVolumeNameSuffix;
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerScriptedDoseEngine::setUseRelativeDoseColorTable(bool useRelativeDoseColorTable)
+{
+  this->m_UseRelativeDoseColorTable = useRelativeDoseColorTable;
+}
+
+//-----------------------------------------------------------------------------
 QString qSlicerScriptedDoseEngine::calculateDoseUsingEngine(vtkMRMLRTBeamNode* beamNode, vtkMRMLScalarVolumeNode* resultDoseVolumeNode)
 {
   Q_D(const qSlicerScriptedDoseEngine);

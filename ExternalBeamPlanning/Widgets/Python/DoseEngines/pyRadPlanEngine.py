@@ -37,6 +37,8 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     scriptedEngine.canCancel = True
     scriptedEngine.usesNumberOfFractions = True
     scriptedEngine.supportedRadiationModes = ["photons", "protons", "helium", "carbon", "oxygen", "VHEE"]
+    scriptedEngine.totalDoseVolumeNameSuffix = "_pyRadPlanForward_physicalDose"
+    scriptedEngine.useRelativeDoseColorTable = True
     AbstractScriptedDoseEngine.__init__(self, scriptedEngine)
     # Radiation mode the settings are defined for
     self._radiationMode = None
@@ -203,7 +205,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
 
     # Push total dose to volumeNode in Slicer, set name & overlay on CT
     sitkUtils.PushVolumeToSlicer(totalDose, targetNode = resultDoseVolumeNode)
-    resultDoseNodeName = str(planNode.GetName())+"_pyRadPlanDose_" + beamNode.GetName()
+    resultDoseNodeName = f"{planNode.GetName()}_pyRadPlanForward_physicalDose_{beamNode.GetName()}"
     resultDoseVolumeNode.SetName(resultDoseNodeName)
     slicer.util.setSliceViewerLayers(background=referenceVolumeNode, foreground=resultDoseVolumeNode)
     slicer.util.setSliceViewerLayers(foregroundOpacity=1)
