@@ -71,6 +71,8 @@ protected slots:
   void setBeamNode(vtkMRMLNode* node);
   /// Currently selected RTBeam was modified
   void onBeamNodeModified();
+  /// Parent plan of the selected RTBeam was modified
+  void onParentPlanNodeModified();
 
   /// Handle switch to parent plan button click, takes the user to External Beam Planning and selects parent plan
   void switchToParentPlanButtonClicked();

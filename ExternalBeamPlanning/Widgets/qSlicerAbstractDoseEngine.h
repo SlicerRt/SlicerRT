@@ -23,6 +23,7 @@
 
 // ExternalBeamPlanning includes
 #include "qSlicerExternalBeamPlanningModuleWidgetsExport.h"
+#include "qSlicerAbstractPlanParameterEngine.h"
 
 // Qt includes
 #include <QObject>
@@ -38,7 +39,7 @@ class qMRMLBeamParametersTabWidget;
 /// \ingroup SlicerRt_QtModules_ExternalBeamPlanning
 /// \brief Abstract dose calculation algorithm that can be used in the
 ///        External Beam Planning SlicerRT module as a base class for specific dose engine plugins
-class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public QObject
+class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEngine : public qSlicerAbstractPlanParameterEngine
 {
   Q_OBJECT
 
@@ -50,20 +51,24 @@ class Q_SLICER_MODULE_EXTERNALBEAMPLANNING_WIDGETS_EXPORT qSlicerAbstractDoseEng
   Q_PROPERTY(bool canDoIonPlan READ canDoIonPlan WRITE setCanDoIonPlan)
   Q_PROPERTY(bool supportsBodySegment READ supportsBodySegment WRITE setSupportsBodySegment)
   Q_PROPERTY(bool canCancel READ canCancel WRITE setCanCancel)
+  Q_PROPERTY(bool usesNumberOfFractions READ usesNumberOfFractions WRITE setUsesNumberOfFractions)
+  Q_PROPERTY(QStringList supportedRadiationModes READ supportedRadiationModes WRITE setSupportedRadiationModes)
+  Q_PROPERTY(QString totalDoseVolumeNameSuffix READ totalDoseVolumeNameSuffix WRITE setTotalDoseVolumeNameSuffix)
+  Q_PROPERTY(bool useRelativeDoseColorTable READ useRelativeDoseColorTable WRITE setUseRelativeDoseColorTable)
 
 public:
   /// Maximum Gray value for visualization window/level of the newly created per-beam dose volumes
   static double DEFAULT_DOSE_VOLUME_WINDOW_LEVEL_MAXIMUM;
 
 public:
-  typedef QObject Superclass;
+  typedef qSlicerAbstractPlanParameterEngine Superclass;
   /// Constructor
   explicit qSlicerAbstractDoseEngine(QObject* parent=nullptr);
   /// Destructor
   ~qSlicerAbstractDoseEngine() override;
 
   /// Get dose engine name
-  virtual QString name()const;
+  QString name()const override;
   /// Set the name of the dose engine
   /// NOTE: name must be defined in constructor in C++ engines, this can only be used in python scripted ones
   virtual void setName(QString name);
@@ -101,6 +106,31 @@ public:
   /// Whether cancelling the running calculation was requested
   Q_INVOKABLE bool isCancelRequested()const;
 
+  /// Number of fractions of the plan is used by the engine
+  bool usesNumberOfFractions()const;
+
+  /// Set whether the number of fractions is used
+  virtual void setUsesNumberOfFractions(bool usesNumberOfFractions);
+
+  /// Radiation modes the engine can calculate. Engines must set them, otherwise they are not offered.
+  /// Only modes known by vtkMRMLRTPlanNode::SetRadiationMode are offered, new modes have to be added there.
+  QStringList supportedRadiationModes()const;
+
+  /// Set the supported radiation modes
+  virtual void setSupportedRadiationModes(QStringList supportedRadiationModes);
+
+  /// Appended to the plan name for the total dose volume, if the module creates it
+  QString totalDoseVolumeNameSuffix()const;
+
+  /// Set the suffix of the total dose volume name
+  virtual void setTotalDoseVolumeNameSuffix(QString totalDoseVolumeNameSuffix);
+
+  /// Show the doses with the relative dose color table, as the optimized dose, instead of the default dose color table
+  bool useRelativeDoseColorTable()const;
+
+  /// Set whether the doses are shown with the relative dose color table
+  virtual void setUseRelativeDoseColorTable(bool useRelativeDoseColorTable);
+
 // Dose calculation related functions
 public:
   /// Perform dose calculation for a single beam
@@ -108,7 +138,8 @@ public:
   /// \return Error message. Empty string on success
   QString calculateDose(vtkMRMLRTBeamNode* beamNode);
 
-  /// Perform dose influence matrix calculation for a single beam
+  /// Perform dose influence matrix calculation for a single beam.
+  /// On success, stores how it was calculated on the beam \sa vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX
   /// \param Beam node for which the dose is calculated
   /// \return Error message. Empty string on success
   QString calculateDoseInfluenceMatrix(vtkMRMLRTBeamNode* beamNode);
@@ -327,6 +358,19 @@ protected:
 
   /// Set by \sa requestCancel, reset by the dose engine logic at the start of each calculation
   bool m_CancelRequested = false;
+
+  /// Does the dose engine use the number of fractions of the plan?
+  /// Is false by default, but can be set in the dose engine constructor
+  bool m_UsesNumberOfFractions = false;
+
+  /// Radiation modes the engine supports. Empty by default, \sa supportedRadiationModes
+  QStringList m_SupportedRadiationModes;
+
+  /// Suffix of the total dose volume name, \sa totalDoseVolumeNameSuffix
+  QString m_TotalDoseVolumeNameSuffix = "_TotalDose";
+
+  /// Whether the doses are shown with the relative dose color table, \sa useRelativeDoseColorTable
+  bool m_UseRelativeDoseColorTable = false;
 
   /// List of registered tab widgets. Static so that it is common to all engines.
   static QSet<qMRMLBeamParametersTabWidget*> m_BeamParametersTabWidgets;

@@ -185,12 +185,16 @@ void qSlicerBeamsModuleWidget::updateWidgetFromMRML()
   {
     d->lineEdit_BeamName->setText("");
     d->doubleSpinBox_BeamWeight->setValue(0.0);
+    d->label_RadiationModeValue->setText("");
   }
   else
   {
     // Main parameters
     d->lineEdit_BeamName->setText(QString::fromStdString(beamNode->GetName()));
     d->doubleSpinBox_BeamWeight->setValue(beamNode->GetBeamWeight());
+    vtkMRMLRTPlanNode* planNode = beamNode->GetParentPlanNode();
+    d->label_RadiationModeValue->setText(planNode ? QString::fromStdString(
+      vtkMRMLRTPlanNode::GetRadiationModeDisplayName(planNode->GetRadiationMode())) : QString());
   }
 
   this->updateButtonsState();
@@ -211,12 +215,21 @@ void qSlicerBeamsModuleWidget::setBeamNode(vtkMRMLNode* node)
 
   // Each time the node is modified, the qt widgets are updated
   qvtkReconnect(rtBeamNode, vtkCommand::ModifiedEvent, this, SLOT(onBeamNodeModified()));
+  // The radiation mode is shown from the parent plan
+  qvtkReconnect(rtBeamNode ? rtBeamNode->GetParentPlanNode() : nullptr, vtkCommand::ModifiedEvent,
+    this, SLOT(onParentPlanNodeModified()));
 
   this->updateWidgetFromMRML();
 }
 
 //-----------------------------------------------------------------------------
 void qSlicerBeamsModuleWidget::onBeamNodeModified()
+{
+  this->updateWidgetFromMRML();
+}
+
+//-----------------------------------------------------------------------------
+void qSlicerBeamsModuleWidget::onParentPlanNodeModified()
 {
   this->updateWidgetFromMRML();
 }

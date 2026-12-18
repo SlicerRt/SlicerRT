@@ -1,5 +1,8 @@
 #include "qSlicerIpoptOptimizer.h"
 
+// IPOPT includes
+#include "IpLinearSolvers.h"
+
 // ExternalBeamPlanning includes
 #include "qSlicerAbstractObjective.h"
 #include "qSlicerAbstractConstraint.h"
@@ -48,12 +51,13 @@
 #include <iostream>
 #include <regex>
 #include <cassert>
+#include <cmath>
 #include <numeric>
 #include <memory>
 
 // Static constants
 const QString qSlicerIpoptOptimizer::NAME = "Interior Point Optimizer";
-const QString qSlicerIpoptOptimizer::SHORT_NAME = "ipopt";
+const QString qSlicerIpoptOptimizer::SHORT_NAME = "Ipopt";
 const bool qSlicerIpoptOptimizer::GPU_COMPATIBLE = false;
 const bool qSlicerIpoptOptimizer::ALLOW_KEYBOARD_CANCEL = false;
 const double qSlicerIpoptOptimizer::DEFAULT_ABS_OBJ_TOL = 1e10;  // in matRad this disables NLP-error acceptable sub-criterion
@@ -336,6 +340,59 @@ qSlicerIpoptOptimizer::qSlicerIpoptOptimizer(QObject* parent)
   this->m_Name = NAME;
   this->m_CanCancel = true;
   this->setAvailableObjectives();
+
+  // Options shown in the optimizer settings of the module, with the defaults of the solver
+  Q_D(qSlicerIpoptOptimizer);
+  const Options defaults = d->options;
+  this->addPlanParameterSpinBox("max_iter", tr("Max iterations:"), tr("Maximum number of iterations (max_iter)."),
+    1, 1000000, defaults.max_iter, 100, 0);
+  this->addPlanParameterSpinBox("max_cpu_time", tr("Max CPU time (s):"), tr("Maximum CPU time of the optimization (max_cpu_time)."),
+    1, 86400, defaults.max_cpu_time, 60, 0);
+  this->addPlanParameterNumber("tol", tr("NLP tolerance:"),
+    tr("Overall NLP convergence tolerance (tol). Enter in scientific notation, e.g. 1e-10."), defaults.tol);
+  this->addPlanParameterNumber("acceptable_tol", tr("Acceptable tolerance:"),
+    tr("Relaxed convergence tolerance used with acceptable_iter (acceptable_tol). Enter in scientific notation, e.g. 1e-06. "
+      "The default 1e10 disables this criterion, as in matRad."), defaults.acceptable_tol);
+  this->addPlanParameterSpinBox("acceptable_iter", tr("Acceptable iterations:"),
+    tr("Number of consecutive acceptable-tolerance iterations before declaring convergence (acceptable_iter)."),
+    1, 1000, defaults.acceptable_iter, 1, 0);
+  this->addPlanParameterComboBox("mu_strategy", tr("Mu strategy:"),
+    tr("Barrier parameter update strategy: adaptive (recommended) or monotone (mu_strategy)."),
+    QStringList({ "adaptive", "monotone" }), defaults.mu_strategy);
+  this->addPlanParameterComboBox("hessian_approximation", tr("Hessian approximation:"),
+    tr("Hessian approximation method: limited-memory L-BFGS (default) or exact second derivatives (hessian_approximation)."),
+    QStringList({ "limited-memory", "exact" }), defaults.hessian_approximation);
+  this->addPlanParameterSpinBox("limited_memory_max_history", tr("L-BFGS history size:"),
+    tr("Number of past iterates kept in L-BFGS memory (limited_memory_max_history). "
+      "Only used when hessian_approximation is limited-memory."),
+    1, 100, defaults.limited_memory_max_history, 1, 0);
+  this->addPlanParameterSpinBox("max_resto_iter", tr("Max restoration iterations:"),
+    tr("Maximum number of iterations in the restoration phase (max_resto_iter)."),
+    0, 1000000, defaults.max_resto_iter, 100, 0);
+  this->addPlanParameterSpinBox("print_level", tr("Print level:"),
+    tr("IPOPT output verbosity: 0 = silent, 5 = default, 12 = maximum (print_level)."),
+    0, 12, defaults.print_level, 1, 0);
+
+  // Linear solvers built into IPOPT (buildinonly=1: without solvers loaded from shared libraries)
+  QStringList linearSolvers;
+  IpoptLinearSolver available = IpoptGetAvailableLinearSolvers(1);
+  if (available & IPOPTLINEARSOLVER_MUMPS)      linearSolvers << "mumps";
+  if (available & IPOPTLINEARSOLVER_PARDISOMKL) linearSolvers << "pardisomkl";
+  if (available & IPOPTLINEARSOLVER_PARDISO)    linearSolvers << "pardiso";
+  if (available & IPOPTLINEARSOLVER_MA27)       linearSolvers << "ma27";
+  if (available & IPOPTLINEARSOLVER_MA57)       linearSolvers << "ma57";
+  if (available & IPOPTLINEARSOLVER_MA77)       linearSolvers << "ma77";
+  if (available & IPOPTLINEARSOLVER_MA86)       linearSolvers << "ma86";
+  if (available & IPOPTLINEARSOLVER_MA97)       linearSolvers << "ma97";
+  if (available & IPOPTLINEARSOLVER_SPRAL)      linearSolvers << "spral";
+  if (available & IPOPTLINEARSOLVER_WSMP)       linearSolvers << "wsmp";
+  if (!linearSolvers.contains(defaults.linear_solver))
+  {
+    linearSolvers.prepend(defaults.linear_solver);
+  }
+  this->addPlanParameterComboBox("linear_solver", tr("Linear solver:"),
+    tr("Linear solver used for IPOPT interior-point steps (linear_solver). Available solvers depend on the build."),
+    linearSolvers, defaults.linear_solver);
 }
 
 //-----------------------------------------------------------------------------
@@ -974,6 +1031,12 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   if (objectives.empty())
     return tr("No objectives defined");
 
+  // Apply the options set in the optimizer settings of the plan
+  for (const PlanParameterStruct& parameter : this->m_PlanParameters)
+  {
+    this->setOption(parameter.name, this->planParameter(planNode, parameter.name));
+  }
+
   vtkMRMLScalarVolumeNode* refVol = planNode->GetReferenceVolumeNode();
   if (!refVol)
     return tr("No reference volume on plan");
@@ -998,9 +1061,21 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   }
   int numVoxels = doseGridDim[0] * doseGridDim[1] * doseGridDim[2];
 
+  // Origin of the dose grid, i.e. the center of its first voxel. Engines like pyRadPlan center a coarser
+  // grid on the CT, so it can differ from the CT origin by up to half a dose voxel.
+  double doseGridOrigin[3] = { 0.0, 0.0, 0.0 };
+  if (!useRefVolGrid && beams[0]->GetHasDoseGridOrigin())
+  {
+    beams[0]->GetDoseGridOrigin(doseGridOrigin);
+  }
+  else
+  {
+    refVol->GetOrigin(doseGridOrigin);
+  }
+
   // Build a temporary volume node representing the dose grid geometry so that
   // ExportSegmentsToLabelmapNode resamples segments to dose-grid resolution,
-  // not CT resolution.  Origin and direction are taken from the reference volume;
+  // not CT resolution.  Direction is taken from the reference volume; origin,
   // spacing and dims come from the beam's dose grid (or the ref vol when useRefVolGrid).
   vtkMRMLScene* scene = planNode->GetScene();
   vtkNew<vtkMRMLScalarVolumeNode> doseGridVolNode;
@@ -1012,7 +1087,6 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
     img->AllocateScalars(VTK_FLOAT, 1);
     doseGridVolNode->SetAndObserveImageData(img);
     doseGridVolNode->SetSpacing(doseGridSpacing);
-    doseGridVolNode->SetOrigin(refVol->GetOrigin());
 
     // Direction: same as refVol but scaled to dose grid spacing
     vtkNew<vtkMatrix4x4> refIJKToRAS;
@@ -1026,11 +1100,38 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
       for (int row = 0; row < 3; ++row)
         doseIJKToRAS->SetElement(row, col, refIJKToRAS->GetElement(row, col) * scale);
     }
+    for (int row = 0; row < 3; ++row)
+    {
+      doseIJKToRAS->SetElement(row, 3, doseGridOrigin[row]);
+    }
     doseGridVolNode->SetIJKToRASMatrix(doseIJKToRAS);
   }
 
   using SparseD = vtkMRMLRTBeamNode::DoseInfluenceMatrixType; // Eigen ColMajor sparse
   using Triplet = Eigen::Triplet<double>;
+
+  // True if the beam's matrix was calculated on the same dose grid as the first beam's
+  auto hasSameDoseGrid = [&beams](vtkMRMLRTBeamNode* beam)
+  {
+    int dim[3] = { 0, 0, 0 };
+    int firstDim[3] = { 0, 0, 0 };
+    beam->GetDoseGridDim(dim);
+    beams[0]->GetDoseGridDim(firstDim);
+    double spacing[3] = { 0.0, 0.0, 0.0 };
+    double firstSpacing[3] = { 0.0, 0.0, 0.0 };
+    beam->GetDoseGridSpacing(spacing);
+    beams[0]->GetDoseGridSpacing(firstSpacing);
+    if (beam->GetHasDoseGridOrigin() != beams[0]->GetHasDoseGridOrigin())
+      return false;
+    for (int i = 0; i < 3; ++i)
+    {
+      // Tolerance in mm
+      if (dim[i] != firstDim[i] || std::abs(spacing[i] - firstSpacing[i]) > 1e-3
+        || std::abs(beam->GetDoseGridOrigin()[i] - beams[0]->GetDoseGridOrigin()[i]) > 1e-3)
+        return false;
+    }
+    return true;
+  };
 
   std::vector<Triplet> triplets;
   int colOffset = 0;
@@ -1040,6 +1141,10 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
     if (Di.rows() == 0 || Di.cols() == 0)
       return tr("Dose influence matrix empty for beam '%1'. "
                      "Run dose calculation first.").arg(beam->GetName());
+    // Rows outside the dose grid would be written out of bounds
+    if (!hasSameDoseGrid(beam) || Di.rows() != numVoxels)
+      return tr("Dose influence matrix of beam '%1' has another dose grid than the plan. "
+                "Calculate the dose influence matrix again.").arg(beam->GetName());
     for (int k = 0; k < Di.outerSize(); ++k)
       for (SparseD::InnerIterator it(Di, k); it; ++it)
         triplets.emplace_back(static_cast<int>(it.row()),
@@ -1280,7 +1385,17 @@ QString qSlicerIpoptOptimizer::optimizePlanUsingOptimizer(
   resultOptimizationVolumeNode->SetAndObserveImageData(doseImg);
   resultOptimizationVolumeNode->SetIJKToRASMatrix(doseIJKToRAS);
   resultOptimizationVolumeNode->SetName(
-    (std::string(planNode->GetName()) + "_IpoptOptimizedDose").c_str());
+    (std::string(planNode->GetName()) + "_" + SHORT_NAME.toStdString() + "OptimizedDose").c_str());
+
+  // Store the weights of each beam, in the column order of the combined matrix
+  int beamColOffset = 0;
+  for (vtkMRMLRTBeamNode* beam : beams)
+  {
+    int numberOfColumns = static_cast<int>(beam->GetDoseInfluenceMatrix().cols());
+    beam->SetOptimizedFluence(std::vector<double>(
+      result.solution.begin() + beamColOffset, result.solution.begin() + beamColOffset + numberOfColumns));
+    beamColOffset += numberOfColumns;
+  }
 
   emit progressInfoUpdated(tr("IPOPT optimization complete."));
   return QString(); // empty = success

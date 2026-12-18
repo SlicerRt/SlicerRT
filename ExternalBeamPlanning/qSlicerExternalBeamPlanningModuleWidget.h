@@ -78,7 +78,7 @@ protected slots:
   void isocenterCoordinatesChanged(double* isocenterCoordinates);
   void centerViewToIsocenterClicked();
 
-  void ionPlanFlagCheckboxStateChanged(int state);
+  void radiationModeChanged(int index);
   void inversePlanningCheckboxStateChanged(int state);
 
   /// Update isocenter controls from isocenter markups fiducial
@@ -87,10 +87,14 @@ protected slots:
   /// Enable dose calculation and optimization only if the plan has beams
   void updateCalculationButtonsState();
 
+  /// Enable the plan widgets that depend on the capabilities of the plan's dose engine
+  void updateDoseEngineDependentWidgets();
+
   /// Warn if the structure set does not seem to belong to the reference volume
   void updateSegmentationWarning();
 
   void rxDoseChanged(double);
+  void numberOfFractionsChanged(int);
   void doseEngineChanged(const QString &);
 
   // Output section
@@ -111,6 +115,10 @@ protected slots:
   void PlanOptimizerChanged(const QString&);
   void optimizePlanClicked();
 
+  // Leaf sequencing
+  void leafSequencerChanged(const QString&);
+  void sequencePlanClicked();
+
   // Beams section
   void addBeamClicked();
   void removeBeamClicked();
@@ -126,43 +134,40 @@ protected slots:
   void onOptimizerProgressInfoUpdated(QString info);
   void onOptimizerLogMessageAdded(QString message);
   void onDoseEngineLogMessageAdded(QString message);
+  void onLeafSequencerProgressInfoUpdated(QString info);
 
 protected:
-  /// Enable/disable IPOPT Advanced Settings
-  void setIpoptAdvancedSettingsEnabled(bool enabled, const QString& disabledReason);
-
   /// Disable the module GUI while a calculation is running, except the given widgets of the running section
   void lockWidgetsWhileRunning(QWidget* runningSection, const QList<QWidget*>& keptWidgets);
   /// Enable the widgets again that were disabled by \sa lockWidgetsWhileRunning
   void unlockWidgetsAfterRunning();
 
 protected slots:
-
-#if defined(EXTENSION_BUILDS_IPOPT)
-  // IPOPT Advanced Settings slots
-  void ipoptMaxIterChanged(int value);
-  void ipoptMaxRestoIterChanged(int value);
-  void ipoptMaxCpuTimeChanged(double value);
-  void ipoptTolChanged();
-  void ipoptAcceptableTolChanged();
-  void ipoptAcceptableIterChanged(int value);
-  void ipoptMuStrategyChanged(int index);
-  void ipoptHessianApproximationChanged(int index);
-  void ipoptLbfgsHistoryChanged(int value);
-  void ipoptPrintLevelChanged(int value);
-  void ipoptLinearSolverChanged(const QString& value);
-#endif
+  /// Store a changed dose engine, optimizer or leaf sequencer setting in the plan
+  void planParameterChanged();
 
 protected:
   void setup() override;
   void enter() override;
   void onEnter();
 
+  /// Show the parameters of the plan's dose engine in the dose engine settings
+  void updateDoseEngineSettings();
+  /// Show the parameters of the plan's optimizer in the optimizer settings
+  void updateOptimizerSettings();
+  /// Show the parameters of the plan's leaf sequencer in the sequencer settings
+  void updateLeafSequencerSettings();
+  /// Populate radiation mode combobox from the modes of the registered dose engines
+  void updateRadiationModes();
+
   // Populate dose engines combobox from registered dose engines
   void updateDoseEngines();
 
   // Populate optimization engine combobox
   void updatePlanOptimizers();
+
+  /// Populate leaf sequencer combobox from the registered sequencers
+  void updateLeafSequencers();
 
 protected:
   QScopedPointer<qSlicerExternalBeamPlanningModuleWidgetPrivate> d_ptr;

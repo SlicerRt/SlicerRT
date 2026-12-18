@@ -490,15 +490,17 @@ QString qSlicerDoseEngineLogic::createAccumulatedDose(vtkMRMLRTPlanNode* planNod
   {
     // Set dose color table
     vtkMRMLScalarVolumeDisplayNode* doseScalarVolumeDisplayNode = vtkMRMLScalarVolumeDisplayNode::SafeDownCast(totalDoseVolumeNode->GetDisplayNode());
-    vtkMRMLColorTableNode* defaultDoseColorTable = vtkSlicerIsodoseModuleLogic::CreateDefaultDoseColorTable(planNode->GetScene());
-    if (defaultDoseColorTable)
+    vtkMRMLColorTableNode* doseColorTable = selectedEngine->useRelativeDoseColorTable()
+      ? vtkSlicerIsodoseModuleLogic::CreateRelativeDoseColorTable(planNode->GetScene())
+      : vtkSlicerIsodoseModuleLogic::CreateDefaultDoseColorTable(planNode->GetScene());
+    if (doseColorTable)
     {
-      doseScalarVolumeDisplayNode->SetAndObserveColorNodeID(defaultDoseColorTable->GetID());
+      doseScalarVolumeDisplayNode->SetAndObserveColorNodeID(doseColorTable->GetID());
     }
     else
     {
       doseScalarVolumeDisplayNode->SetAndObserveColorNodeID("vtkMRMLColorTableNodeRainbow");
-      qCritical() << Q_FUNC_INFO << ": Failed to get default dose color table!";
+      qCritical() << Q_FUNC_INFO << ": Failed to get dose color table!";
     }
 
     // Set window level and threshold based on prescription dose, falling back to actual max if they differ by >20%

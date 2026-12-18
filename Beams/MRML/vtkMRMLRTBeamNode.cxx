@@ -49,6 +49,7 @@
 //------------------------------------------------------------------------------
 const char* vtkMRMLRTBeamNode::NEW_BEAM_NODE_NAME_PREFIX = "NewBeam_";
 const char* vtkMRMLRTBeamNode::BEAM_TRANSFORM_NODE_NAME_POSTFIX = "_BeamTransform";
+const char* vtkMRMLRTBeamNode::DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX = "DoseInfluenceMatrix.";
 
 //------------------------------------------------------------------------------
 static const char* MLC_BOUNDARY_POSITION_REFERENCE_ROLE = "MLCBoundaryAndPositionRef";
@@ -94,6 +95,10 @@ void vtkMRMLRTBeamNode::WriteXML(ostream& of, int nIndent)
   vtkMRMLWriteXMLFloatMacro(CouchAngle, CouchAngle);
   vtkMRMLWriteXMLBooleanMacro(IsocenterPositionFlag, IsocenterPositionFlag);
   vtkMRMLWriteXMLVectorMacro(IsocenterPosition, IsocenterPosition, double, 3);
+  if (this->HasOptimizedFluence())
+  {
+    vtkMRMLWriteXMLStdFloatVectorMacro(OptimizedFluence, OptimizedFluence, std::vector<double>);
+  }
   //TODO: Add new dose influence matrix parameters here
   vtkMRMLWriteXMLEndMacro();
 }
@@ -122,6 +127,7 @@ void vtkMRMLRTBeamNode::ReadXMLAttributes(const char** atts)
   vtkMRMLReadXMLFloatMacro(CouchAngle, CouchAngle);
   vtkMRMLReadXMLBooleanMacro(IsocenterPositionFlag, IsocenterPositionFlag);
   vtkMRMLReadXMLVectorMacro(IsocenterPosition, IsocenterPosition, double, 3);
+  vtkMRMLReadXMLStdFloatVectorMacro(OptimizedFluence, OptimizedFluence, std::vector<double>);
   //TODO: Add new dose influence matrix parameters here
   vtkMRMLReadXMLEndMacro();
 }
@@ -260,6 +266,7 @@ void vtkMRMLRTBeamNode::PrintSelf(ostream& os, vtkIndent indent)
   vtkMRMLPrintVectorMacro(IsocenterPosition, double, 3);
   //TODO: Add new dose influence matrix parameters here (maybe not the sparse matrix itself, but its dimensions and spacing)
   vtkMRMLPrintEndMacro();
+  os << indent << "OptimizedFluence: " << this->OptimizedFluence.size() << " bixel weights\n";
 }
 
 //----------------------------------------------------------------------------
@@ -965,7 +972,8 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
   DoseInfluenceMatrixIndexVector& columns,
   DoseInfluenceMatrixValueVector& values,
   int* doseGridDim,
-  double* doseGridSpacing
+  double* doseGridSpacing,
+  double* doseGridOrigin
 )
 {
   typedef Eigen::Triplet<double> T;
@@ -980,7 +988,21 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
   this->DoseInfluenceMatrix = DoseInfluenceMatrixType(numRows, numCols);
   this->DoseInfluenceMatrix.setFromTriplets(tripletList.begin(), tripletList.end());
 
-  // Store dose grid dimensions and spacing on which the dose influence matrix is defined
+  // The fluence was optimized on the previous matrix, whose bixels may differ
+  this->RemoveOptimizedFluence();
+
+  // Values stored with the previous matrix do not describe this one. The dose engine sets them again.
+  const std::string matrixPrefix = DOSE_INFLUENCE_MATRIX_ATTRIBUTE_PREFIX;
+  for (const std::string& attributeName : this->GetAttributeNames())
+  {
+    if (attributeName.rfind(matrixPrefix, 0) == 0)
+    {
+      this->RemoveAttribute(attributeName.c_str());
+    }
+  }
+
+  // Store dose grid dimensions, spacing and origin on which the dose influence matrix is defined
+  this->HasDoseGridOrigin = (doseGridOrigin != nullptr);
   for (int i = 0; i < 3; ++i)
   {
     if (doseGridDim == nullptr)
@@ -999,6 +1021,15 @@ void vtkMRMLRTBeamNode::SetDoseInfluenceMatrixFromTriplets(
     else
     {
       this->DoseGridSpacing[i] = doseGridSpacing[i];
+    }
+
+    if (doseGridOrigin == nullptr)
+    {
+      this->DoseGridOrigin[i] = 0.0;
+    }
+    else
+    {
+      this->DoseGridOrigin[i] = doseGridOrigin[i];
     }
   }
 }
@@ -1091,4 +1122,21 @@ vtkSmartPointer<vtkFieldData> vtkMRMLRTBeamNode::GetDoseInfluenceMatrixFieldData
   fieldData->AddArray(indptr);
 
   return fieldData;
+}
+
+//---------------------------------------------------------------------------
+void vtkMRMLRTBeamNode::SetOptimizedFluence(const std::vector<double>& fluence)
+{
+  if (fluence == this->OptimizedFluence)
+  {
+    return;
+  }
+  this->OptimizedFluence = fluence;
+  this->Modified();
+}
+
+//---------------------------------------------------------------------------
+void vtkMRMLRTBeamNode::RemoveOptimizedFluence()
+{
+  this->SetOptimizedFluence(std::vector<double>());
 }
