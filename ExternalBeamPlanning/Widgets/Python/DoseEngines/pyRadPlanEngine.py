@@ -142,8 +142,14 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     #################################### Import pyRadPlan libraries ######################################
     from pyRadPlan import (
       generate_stf,
-      calc_dose_influence
+      calc_dose_influence,
+      calc_dose_forward
     )
+
+    # Photons: dose of the field shaped by the jaws and MLC of the beam. pyRadPlan has no field shapes for
+    # the other radiation modes.
+    planNode = beamNode.GetParentPlanNode()
+    useBeamFieldShape = (planNode.GetRadiationMode() == "photons")
 
 
     ##################################### Prepare data structures ########################################
@@ -161,7 +167,7 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
 
     # Prepare the plan configuration
     tStart = time.time()
-    pln = preparePln(beamNode, ct)
+    pln = preparePln(beamNode, ct, useBeamFieldShape=useBeamFieldShape)
     tEnd = time.time()
     logger.info(f"Time to prepare PLN: {tEnd - tStart}")
 
@@ -172,20 +178,27 @@ class pyRadPlanEngine(AbstractScriptedDoseEngine):
     logger.info(f"Time to generate STF: {tEnd - tStart}")
     self._stopIfCancelRequested()
 
-    # Calculate Dose Influence Matrix ("dij")
-    tStart = time.time()
-    dij = calc_dose_influence(ct, cst, stf, pln)
-    tEnd = time.time()
-    logger.info(f"Time to calculate Dij: {tEnd - tStart}")
+    if useBeamFieldShape:
+      # Dose of the field for weight 1. The beam weight is applied when the beam doses are added up to the total dose.
+      tStart = time.time()
+      result = calc_dose_forward(ct, cst, stf, pln, np.ones(stf.total_number_of_bixels))
+      tEnd = time.time()
+      logger.info(f"Time to calculate dose: {tEnd - tStart}")
+    else:
+      # Calculate Dose Influence Matrix ("dij")
+      tStart = time.time()
+      dij = calc_dose_influence(ct, cst, stf, pln)
+      tEnd = time.time()
+      logger.info(f"Time to calculate Dij: {tEnd - tStart}")
+
+      # TEMPORARY: use uniform fluence, until the other radiation modes have a forward dose
+      fluence = np.ones(dij.total_num_of_bixels)
+      result = dij.compute_result_ct_grid(fluence)
 
 
     ##################################### Visualize dose in Slicer #######################################
-    # TEMPORARY: use uniform fluence
-    fluence = np.ones(dij.total_num_of_bixels)
-    result = dij.compute_result_ct_grid(fluence)
     totalDose = result["physical_dose"].values
 
-    planNode = beamNode.GetParentPlanNode()
     referenceVolumeNode = planNode.GetReferenceVolumeNode()
 
     # Push total dose to volumeNode in Slicer, set name & overlay on CT

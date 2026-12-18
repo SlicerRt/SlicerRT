@@ -102,12 +102,13 @@ def _formatPosition(values):
   return "(" + ", ".join(f"{value:.1f}" for value in values) + ") mm"
 
 #------------------------------------------------------------------------------
-def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
+def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False, useBeamFieldShape=False):
   """
   pln of a beam. With fromDoseInfluenceMatrix, the isocenter, gantry and couch angle, dose grid and dose
   engine settings are those stored with the beam's dose influence matrix, so the bixels match its columns
   even if the plan changed since. Values that differ from the plan are logged. The radiation mode must be
-  the plan's.
+  the plan's. With useBeamFieldShape (photons only), the stf has a single bixel for the field of the jaws
+  and MLC of the beam (see beamSequence).
   """
   from pyRadPlan.plan import create_pln
 
@@ -214,17 +215,39 @@ def preparePln(beamNode, ct, fromDoseInfluenceMatrix=False):
   else:
     propStf["longitudinal_spot_spacing"] = float(setting("longitudinal_spot_spacing"))
 
+  machineName = setting("machine")
+  propDoseCalc = {"engine": setting("engine"), "dose_grid": doseGrid}
+
+  if useBeamFieldShape:
+    if radiationMode != "photons":
+      raise ValueError(f"The dose of jaws and MLC is only supported for photons, not for {radiationMode}.")
+    propStf["generator"] = "photonSingleBixel"
+    # The single bixel is the field of the jaws and MLC, so it has no bixel width
+    del propStf["bixel_width"]
+    propStf["beam_sequences"] = [beamSequence(beamNode)]
+    # Pixel size (mm) of the field shape
+    propStf["resolution"] = 1.0
+    # Sampling the low dose tail is meant for beamlets, it would leave gaps in the field
+    propDoseCalc["enable_dij_sampling"] = False
+
+    # Jaw and MLC positions are in the isocenter plane, the divergence follows the SAD of the machine
+    from pyRadPlan.machines import load_from_name
+    machineSad = load_from_name(radiationMode, machineName).sad
+    if abs(machineSad - beamNode.GetSAD()) > 1e-3:
+      logger.warning(f"The SAD of beam '{beamNode.GetName()}' ({beamNode.GetSAD():g} mm) differs from the SAD of "
+        f"the pyRadPlan machine '{machineName}' ({machineSad:g} mm). The machine SAD is used.")
+
   # Create plan object from dictionary
   pln = {
     "radiation_mode": radiationMode,
-    "machine": setting("machine"),
+    "machine": machineName,
     "num_of_fractions": planNode.GetNumberOfFractions(),
     "prescribed_dose": planNode.GetRxDose() * planNode.GetNumberOfFractions(),
     "dose_convention": "per_fraction",
     "prop_stf": propStf,
 
     # Dose calculation settings
-    "prop_dose_calc": {"engine": setting("engine"), "dose_grid": doseGrid},
+    "prop_dose_calc": propDoseCalc,
 
     # Optimization settings, the solver is set by the optimizer
     "prop_opt": {},
@@ -314,6 +337,53 @@ def addDoseVolume(planNode, name, image):
   displayNode.SetLowerThreshold(0.05 * planNode.GetRxDose())
   displayNode.ApplyThresholdOn()
   return doseVolumeNode
+
+#------------------------------------------------------------------------------
+def beamSequence(beamNode):
+  """
+  pyRadPlan beam sequence of the beam: one segment of weight 1 with the jaws and MLC of the beam.
+  The beam weight is applied when the beam doses are added up.
+  """
+  from pyRadPlan.machines import Jaw, MLC
+  from pyRadPlan.result import BeamSequence
+
+  # pyRadPlan stores the collimator angle (device_angle) but does not apply it yet
+  if not np.isclose(beamNode.GetCollimatorAngle(), 0.0):
+    raise ValueError(f"Beam '{beamNode.GetName()}' has the collimator angle {beamNode.GetCollimatorAngle():g} degrees. "
+      "The pyRadPlan dose of jaws and MLC only supports the collimator angle 0.")
+
+  x1, x2, y1, y2 = beamNode.GetX1Jaw(), beamNode.GetX2Jaw(), beamNode.GetY1Jaw(), beamNode.GetY2Jaw()
+  if x2 <= x1 or y2 <= y1:
+    raise ValueError(f"The jaws of beam '{beamNode.GetName()}' are closed.")
+  # A jaw also limits the field across its axis at half the field width, so it covers the whole jaw opening
+  fieldWidth = 2 * max(abs(x1), abs(x2), abs(y1), abs(y2))
+  jaws = [Jaw(device_orientation="X", positions=[x1, x2], field_width=fieldWidth),
+    Jaw(device_orientation="Y", positions=[y1, y2], field_width=fieldWidth)]
+
+  mlc = None
+  mlcDescription = "no MLC"
+  tableNode = beamNode.GetMultiLeafCollimatorTableNode()
+  if tableNode is not None:
+    table = tableNode.GetTable()
+    if table.GetNumberOfRows() < 2 or table.GetNumberOfColumns() != 3:
+      raise ValueError(f"The MLC table '{tableNode.GetName()}' of beam '{beamNode.GetName()}' is invalid.")
+    # Rows: leaf pair boundaries and the positions of side 1 and 2 (not used in the last row)
+    values = np.array([[table.GetValue(row, column).ToDouble() for column in range(3)]
+      for row in range(table.GetNumberOfRows())])
+    boundaries = values[:, 0]
+    # pyRadPlan only supports leaves of equal width
+    if not np.allclose(np.diff(boundaries), boundaries[1] - boundaries[0]):
+      raise ValueError(f"The MLC of beam '{beamNode.GetName()}' has leaves of different widths, which the pyRadPlan "
+        "dose of jaws and MLC does not support.")
+    # MLCY if the table name starts with MLCY, else MLCX, as in the beam model
+    orientation = "Y" if tableNode.GetName().startswith("MLCY") else "X"
+    # pyRadPlan takes the lower boundary of each leaf pair
+    mlc = MLC(device_type=f"MLC{orientation}", number_of_elements=len(boundaries) - 1,
+      leaf_position_boundaries=boundaries[:-1], leaf_positions=values[:-1, 1:])
+    mlcDescription = f"MLC{orientation} with {len(boundaries) - 1} leaf pairs"
+
+  logger.info(f"Field of beam '{beamNode.GetName()}': jaws X {x1:g} to {x2:g} mm, Y {y1:g} to {y2:g} mm, {mlcDescription}")
+  return BeamSequence.from_shapes(None if mlc is None else [mlc], [1.0], jaws=jaws)
 
 #------------------------------------------------------------------------------
 def segmentBeamLimitingDevices(segment):
