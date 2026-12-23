@@ -118,11 +118,7 @@ void qMRMLObjectivesTableWidgetPrivate::init()
   this->ObjectivesTable->horizontalHeaderItem(this->columnIndex("IsConstraint"))
     ->setToolTip(qMRMLObjectivesTableWidget::tr("Constraint (check to show constraints instead of objectives)"));
 
-#if (QT_VERSION < QT_VERSION_CHECK(5, 0, 0))
-  this->ObjectivesTable->horizontalHeader()->setResizeMode(QHeaderView::ResizeToContents);
-#else
   this->ObjectivesTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-#endif
   this->ObjectivesTable->horizontalHeader()->setStretchLastSection(1);
 
   // Select rows
