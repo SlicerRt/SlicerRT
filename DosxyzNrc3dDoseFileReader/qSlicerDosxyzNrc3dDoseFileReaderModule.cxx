@@ -32,12 +32,6 @@
 #include "qSlicerDosxyzNrc3dDoseFileReaderPluginWidget.h"
 
 //-----------------------------------------------------------------------------
-#if (QT_VERSION < QT_VERSION_CHECK(5, 0, 0))
-#include <QtPlugin>
-Q_EXPORT_PLUGIN2(qSlicerDosxyzNrc3dDoseFileReaderModule, qSlicerDosxyzNrc3dDoseFileReaderModule);
-#endif
-
-//-----------------------------------------------------------------------------
 /// \ingroup SlicerRt_QtModules_DosxyzNrc3dDoseFileReader
 class qSlicerDosxyzNrc3dDoseFileReaderModulePrivate
 {

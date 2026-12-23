@@ -26,10 +26,9 @@ if(EXTENSION_BUILDS_IPOPT)
       ${CMAKE_BINARY_DIR}/ExternalBeamPlanning/Widgets
     )
 
-    # qSlicerExternalBeamPlanningModuleWidgets already links IPOPT transitively.
+    # qSlicerExternalBeamPlanningModuleWidgets already links IPOPT and Qt transitively.
     target_link_libraries(qSlicerIpoptOptimizerTest
       qSlicerExternalBeamPlanningModuleWidgets
-      Qt5::Core
     )
 
     if(WIN32 AND DEFINED Ipopt_DLL_DIR)
