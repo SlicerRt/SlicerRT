@@ -21,6 +21,7 @@ SlicerRT is a radiation therapy toolkit for 3D Slicer, containing generic RT fea
 - I/O
   - [DICOM-RT import, export](Docs/user_guide/modules/DicomRtImport.md) (handles datasets of types RT Structure Set, RT Dose, RT Plan, RT Image)
   - [DICOM-SRO import/export](Docs/user_guide/modules/DicomSroImportExport.md) (handles DICOM Spatial Registration object, both rigid and deformable)
+  - [Monaco contour import](Docs/user_guide/modules/ImportMonacoContours.md) (handles contour files of Elekta Monaco and CMS XiO)
 - [Batch processing scripts](https://github.com/SlicerRt/SlicerRT/tree/master/BatchProcessing) (currently only one is available for command-line conversion of RTSS to volume nodes)
 - Modules from Plastimatch
   - [Plastimatch Automatic deformable image registration](Docs/user_guide/modules/PlmBSplineDeformableRegistration.md)
